@@ -103,3 +103,20 @@ estimate how often real users would repeat a purchase or uncover a source.
 
 With the behavioral commands and skill guidance, the four cold agent replays
 used 921, 847, 847 and 903 tokens (3,518 total, 30.9% below v0.3.1).
+
+## One missing operand
+
+Run `python3 benchmarks/relations.py build/yen`. This six-frame synthetic replay
+compares compact JSON columns already available to an agent with one complete
+relate stdout document. Both assume capture is complete. Exclude input commands
+and acquisition costs. The table has no envelope, labels or verification result.
+
+| Columns | Table bytes | Response bytes |
+| ---: | ---: | ---: |
+| 4 | 68 | 336 |
+| 32 | 592 | 338 |
+| 1,024 | 26,120 | 342 |
+
+A few known columns cost less to present directly. Search saves output when
+many columns remain and avoids transmitting unrelated values. Byte savings
+depend on value widths, surviving ties and frame count.

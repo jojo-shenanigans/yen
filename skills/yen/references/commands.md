@@ -90,3 +90,7 @@ For two known baseline ordinals use `yen relate --session points --balance 33,23
 Use the actual reported values in frame order. Reserve a separate final purchase
 or gain after observing both actions independently. Never infer persistence or
 permission to write from arithmetic agreement.
+
+With one known operand omit the other ID. Limit baseline slots with --candidates
+(1–65536, default 65536). Treat computed as a prediction only. Use observed_ids
+and survivors for evidence. Stop on ties, partial coverage or no surviving fit.

@@ -441,3 +441,18 @@ Check yen_relation(const Event *events, size_t n, const Series *balance, const S
     }
     return (Check){CONSISTENT, 0};
 }
+
+Check yen_expected(const Event *events, size_t n, const Series *balance, const Series *known,
+                   bool missing_earned, Series *expected) {
+    if (!n || n > FRAME_LIMIT)
+        return (Check){UNRESOLVED, 0};
+    for (size_t i = 0; i < n; i++) {
+        int64_t value = (int64_t)known->value[i] +
+                        (missing_earned ? (int64_t)balance->value[i] : -(int64_t)balance->value[i]);
+        if (value < INT32_MIN || value > INT32_MAX)
+            return (Check){OUT_OF_RANGE, i + 1};
+        expected->value[i] = (int32_t)value;
+    }
+    return yen_relation(events, n, balance, missing_earned ? expected : known,
+                        missing_earned ? known : expected);
+}

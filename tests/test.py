@@ -399,4 +399,30 @@ with tempfile.TemporaryDirectory() as directory:
     capture_trace([(2147483647,-1)] + rows[1:], events)
     assert run(proof+balances)['verdict']=='overflow'
 
+
+one = 'relate --session proof --balance '+balances
+with tempfile.TemporaryDirectory() as directory:
+    # Two copies, a constant, a spend-only decoy and a copy wrong only on validation.
+    capture_trace([(e,s,s,0,e-s,s if i<5 else 25) for i,(e,s) in enumerate(rows)], events)
+    found = run(one+' --earned 1')
+    assert found['computed'] == [0,10,25,25,25,30]
+    assert found['observed_ids'] == [2,3] and found['uniqueness']=='tied'
+    assert found['holdout_rejections']==1
+    other = run(one+' --spent 2')
+    assert other['computed'] == [33,33,33,33,67,67]
+    assert other['observed_ids'] == [1] and other['uniqueness']=='within_capture'
+    limited = run(one+' --earned 1 --candidates 2')
+    assert limited['truncated'] and limited['verdict']=='inconclusive'
+    run(one+' --earned 1 --candidates 0', 2)
+    run(one+' --earned 0', 2)
+    run(one, 2)
+    assert run(one+' --earned 4')['verdict']=='contradicted'
+
+with tempfile.TemporaryDirectory() as directory:
+    capture_trace([(e,2147483647) for e,_ in rows], events)
+    result = run(one+' --earned 1')
+    assert result['verdict']=='inconclusive' and result['observed_ids']==[]
+    assert result['computed'][-1]==30
+    assert run(one+' --spent 2')['verdict']=='overflow'
+
 print(calls, 'checks including relationship examples passed')

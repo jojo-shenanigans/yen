@@ -48,7 +48,7 @@ static const Command commands[] = {
     {"snapshot", INPUT " output "},
     {"baseline", SESSION_OPTS " game " INPUT " candidates timeout "},
     {"record", SESSION_OPTS " game " INPUT " event amount timeout "},
-    {"relate", SESSION_OPTS " balance earned spent timeout "},
+    {"relate", SESSION_OPTS " balance earned spent candidates timeout "},
     {"suggest", SESSION_OPTS " timeout "},
     {"groups", SESSION_OPTS " timeout "},
     {"forget", SESSION_OPTS},
@@ -784,32 +784,99 @@ static int summarize(const Args *a, Trace *trace, Work *w) {
     printf("]");
     return OK;
 }
+enum { EXPLANATION_LIMIT = 8 };
+static void print_check(Check check, size_t n, const char *uniqueness) {
+    const char *labels[] = {"inconclusive", "consistent", "contradicted", "overflow"};
+    printf("\"verdict\":\"%s\",\"fit_frames\":%zu,\"holdout\":%zu,\"uniqueness\":\"%s\"",
+           labels[check.verdict], n - 1, n, uniqueness);
+    if (check.frame)
+        printf(",\"first_issue\":%zu", check.frame);
+}
+static int missing_operand(const Args *a, const Trace *trace, Work *w,
+                           const Candidates *const *frames, const Series *balance,
+                           const Series *known, size_t known_id, bool missing_earned) {
+    size_t n = trace->count, budget;
+    if (!number(a, "candidates", CHECKPOINT_COUNT, CHECKPOINT_COUNT, &budget) || !budget)
+        return ARGS;
+    Series expected;
+    Check check =
+        yen_expected(trace->behavior.events, n, balance, known, missing_earned, &expected);
+    if (check.verdict != CONSISTENT) {
+        if (!a->quiet)
+            print_check(check, n, "untested");
+        return OK;
+    }
+    bool game = trace->frames[0].h.version >= 2;
+    size_t ids[EXPLANATION_LIMIT], survivors = 0, failed = 0;
+    size_t count = frames[0]->count < budget ? frames[0]->count : budget;
+    for (size_t id = 1; id <= count; id++) {
+        if (id % 128 == 0 && expired(w))
+            return TIMEOUT;
+        Series candidate;
+        if (id == known_id || !yen_series(frames, n, game, id, &candidate))
+            continue;
+        Check fit =
+            yen_relation(trace->behavior.events, n, balance, missing_earned ? &candidate : known,
+                         missing_earned ? known : &candidate);
+        if (fit.verdict != CONSISTENT) {
+            if (fit.frame == n)
+                failed++;
+            continue;
+        }
+        if (survivors < EXPLANATION_LIMIT)
+            ids[survivors] = id;
+        survivors++;
+    }
+    if (expired(w))
+        return TIMEOUT;
+    if (a->quiet)
+        return OK;
+    size_t lost = frames[0]->count - frames[n - 1]->count;
+    bool truncated = count < frames[0]->count;
+    bool incomplete = truncated || lost || equal(trace->base.event, "partial");
+    if (!survivors || incomplete)
+        check.verdict = UNRESOLVED;
+    print_check(check, n,
+                survivors > 1              ? "tied"
+                : incomplete || !survivors ? "unknown"
+                                           : "within_capture");
+    printf(",");
+    coverage(&trace->frames[0], &trace->base);
+    printf(",\"expired\":%zu,\"truncated\":%s,\"examined\":%zu,\"missing\":\"%s\",\"computed\":[",
+           lost, truncated ? "true" : "false", count, missing_earned ? "earned" : "spent");
+    for (size_t i = 0; i < n; i++)
+        printf("%s%" PRId32, i ? "," : "", expected.value[i]);
+    printf("],\"holdout_rejections\":%zu,\"survivors\":%zu,\"observed_ids\":[", failed, survivors);
+    for (size_t i = 0; i < survivors && i < EXPLANATION_LIMIT; i++)
+        printf("%s%zu", i ? "," : "", ids[i]);
+    printf("]");
+    return OK;
+}
 static int relate(const Args *a, const Trace *trace, Work *w) {
     size_t n = trace->count, earned_id, spent_id;
     if (!n)
         return SESSION;
     Series balance, earned, spent;
     if (!yen_balances(get(a, "balance"), n, &balance) ||
-        !number(a, "earned", 0, CHECKPOINT_COUNT, &earned_id) || !earned_id ||
-        !number(a, "spent", 0, CHECKPOINT_COUNT, &spent_id) || !spent_id || earned_id == spent_id)
+        !number(a, "earned", 0, CHECKPOINT_COUNT, &earned_id) || (get(a, "earned") && !earned_id) ||
+        !number(a, "spent", 0, CHECKPOINT_COUNT, &spent_id) || (get(a, "spent") && !spent_id) ||
+        earned_id == spent_id || (earned_id && spent_id && get(a, "candidates")))
         return ARGS;
     const Candidates *frames[FRAME_LIMIT];
     for (size_t i = 0; i < n; i++)
         frames[i] = &trace->frames[i].set;
     bool game = trace->frames[0].h.version >= 2;
-    if (!yen_series(frames, n, game, earned_id, &earned) ||
-        !yen_series(frames, n, game, spent_id, &spent))
+    if ((earned_id && !yen_series(frames, n, game, earned_id, &earned)) ||
+        (spent_id && !yen_series(frames, n, game, spent_id, &spent)))
         return STALE;
+    if (!earned_id || !spent_id)
+        return missing_operand(a, trace, w, frames, &balance, earned_id ? &earned : &spent,
+                               earned_id ? earned_id : spent_id, !earned_id);
     Check check = yen_relation(trace->behavior.events, n, &balance, &earned, &spent);
     if (expired(w))
         return TIMEOUT;
-    if (!a->quiet) {
-        const char *labels[] = {"inconclusive", "consistent", "contradicted", "overflow"};
-        printf("\"verdict\":\"%s\",\"fit_frames\":%zu,\"holdout\":%zu,\"uniqueness\":\"untested\"",
-               labels[check.verdict], n - 1, n);
-        if (check.frame)
-            printf(",\"first_issue\":%zu", check.frame);
-    }
+    if (!a->quiet)
+        print_check(check, n, "untested");
     return OK;
 }
 static int behavior_command(const Args *a, Work *w, const char *dir, const char *name) {

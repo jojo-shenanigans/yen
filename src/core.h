@@ -73,4 +73,5 @@ typedef struct {
 bool yen_balances(const char *, size_t, Series *);
 bool yen_series(const Candidates *const *, size_t, bool, size_t, Series *);
 Check yen_relation(const Event *, size_t, const Series *, const Series *, const Series *);
+Check yen_expected(const Event *, size_t, const Series *, const Series *, bool, Series *);
 #endif

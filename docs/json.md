@@ -111,3 +111,12 @@ neither. Reported amounts must match. Unknown actions leave a gap.
 The verdict is consistent, contradicted, overflow or inconclusive. first_issue
 identifies the first conflicting or unusable frame (one-based). A consistent
 fit leaves uniqueness untested. File alignment still depends on provenance.
+
+Omit one ID to solve for the missing series. If arithmetic and event checks pass,
+computed lists mathematical expectations. observed_ids lists up to eight actual
+baseline ordinals that also match the separate holdout. survivors counts all
+matches, including copies. holdout_rejections counts fits that failed validation.
+A tied result preserves ambiguity. within_capture is limited to the sampled data.
+No match, excluded candidates, expired locations or a truncated search leave
+the result inconclusive. examined counts baseline slots visited, including the
+known ID. A failed prerequisite returns the check verdict without an ID list.

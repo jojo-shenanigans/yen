@@ -57,7 +57,13 @@
         "fit_frames":{"type":"integer","minimum":0,"maximum":7},
         "holdout":{"type":"integer","minimum":1,"maximum":8},
         "first_issue":{"type":"integer","minimum":1,"maximum":8},
-        "uniqueness":{"const":"untested"},
+        "uniqueness":{"enum":["untested","unknown","tied","within_capture"]},
+        "computed":{"type":"array","minItems":4,"maxItems":8,"items":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},
+        "missing":{"enum":["earned","spent"]},
+        "observed_ids":{"type":"array","maxItems":8,"uniqueItems":true,"items":{"type":"integer","minimum":1,"maximum":65536}},
+        "examined":{"type":"integer","minimum":0,"maximum":65536},
+        "holdout_rejections":{"type":"integer","minimum":0,"maximum":65536},
+        "survivors":{"type":"integer","minimum":0,"maximum":65536},
         "pid": {"type":"integer","minimum":1,"maximum":4294967295},
         "addressing": {"const":"absolute"},
         "value": {"type":"string"},
@@ -122,7 +128,7 @@
         "sources": {"type":"array"},
         "limits": {"type":"object"}
       },
-      "dependentRequired": {"matches":["type","total_matches","returned_matches","truncated","complete"]}
+      "dependentRequired": {"computed":["observed_ids","missing","examined","coverage","retained","excluded","expired","truncated","survivors","holdout_rejections"],"observed_ids":["computed"],"matches":["type","total_matches","returned_matches","truncated","complete"]}
     },
     "error": {
       "type": "object",
