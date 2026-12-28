@@ -90,8 +90,10 @@ jobs:
         run: |
           GH_TOKEN="$READER" bash .github/release/authorized.sh
           unset READER
-          options=(--prerelease --generate-notes)
-          if [[ "$GITHUB_REF_NAME" == v0.3.0 ]]; then
-            options=(--latest --title "yen v0.3.0" --notes-file .github/v0.3.0.md)
-          fi
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag "${options[@]}"
+          channel=$(python3 tests/version.py --channel "$GITHUB_REF_NAME")
+          case "$channel" in
+            stable) flag=--latest ;;
+            prerelease) flag=--prerelease ;;
+            *) exit 1 ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "$flag"
