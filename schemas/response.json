@@ -25,6 +25,7 @@
         "snapshot",
         "compare",
         "list",
+        "checkpoint",
         "show",
         "delete"
       ]
@@ -61,6 +62,7 @@
         "arch": {"type":"string"},
         "usage": {"type":"string","pattern":"^yen "},
         "session": {"type":"string"},
+        "slot":{"type":"integer","minimum":1,"maximum":8},
         "source": {"type":"string"},
         "kind": {"type":"string"},
         "fingerprint": {"type":"string"},
@@ -178,6 +180,10 @@
           "then": {"properties":{"result":{"required":["size","verified"]}}}
         },
         {"if":{"properties":{"command":{"enum":["list"]}}},"then":{"properties":{"result":{"required":["sessions"]}}}},
+        {
+          "if": {"properties":{"command":{"const":"checkpoint"}}},
+          "then": {"properties":{"result":{"required":["session","slot","total_matches"]}}}
+        },
         {
           "if": {"properties":{"command":{"enum":["show"]}}},
           "then": {"properties":{"result":{"required":["session","type","total_matches","source","op","align"]}}}

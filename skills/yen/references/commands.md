@@ -52,3 +52,11 @@ All times are integer milliseconds. The default window is 5000 and the default
 interval is 100. Use 10–1000 for --interval. The window must cover at least
 one interval, at most 60000 ms and at most 601 samples including both ends.
 A stability period must fit within the window and span at least one interval.
+
+## Resume or branch
+
+Use the same private directory and --session NAME for every command below.
+Check capabilities before using these commands with older binaries.
+
+- Before an action, run `session checkpoint --slot 1 --event start`. This copies the last saved state without reading the target. Optional event labels follow session naming rules. Omit secrets. Slots 1–8 are exclusive, each limited to 65,536 candidates and 8 MiB.
+- Delete each retained slot explicitly with `session delete --slot 1` before deleting its parent. Branches have independent lifetimes. There is no automatic eviction.

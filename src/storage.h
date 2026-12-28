@@ -57,12 +57,19 @@ int yen_game_edit(const char *, uint64_t, const State *, const byte *, const byt
 int yen_load(const char *, Source *);
 int yen_save(const char *, Source *);
 int yen_live(Source *, const Identity *);
+enum { CHECKPOINT_SLOTS = 8, CHECKPOINT_BYTES = 8388608, CHECKPOINT_COUNT = 65536 };
+typedef struct {
+    uint64_t format, slot;
+    char session[48 + 1], event[48 + 1], reserved[6];
+} Checkpoint;
+int yen_checkpoint(const char *, State *, Checkpoint *);
+int yen_load_checkpoint(const char *, State *, Checkpoint *);
 int yen_store(const char *, State *, bool);
 /* Consumes and closes the stream, including on failure. */
-int yen_decode_session(FILE *, State *);
+int yen_decode_session(FILE *, State *, Checkpoint *);
 int yen_fetch(const char *, State *);
 int yen_list(const char *, bool);
-int yen_delete(const char *);
+int yen_delete(const char *, bool checkpoint);
 bool yen_name(const char *);
 uint64_t yen_hash(const byte *, size_t);
 void yen_doctor(const char *, bool omit_path);

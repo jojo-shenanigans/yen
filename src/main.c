@@ -31,6 +31,7 @@ typedef struct {
 #define INPUT " input source pid base length "
 #define TYPE " type endian width "
 #define RANGE " start end align limit skip timeout "
+#define SESSION_COMMANDS " show delete list checkpoint "
 #define SESSION_OPTS " session dir "
 #define FILTER " op value high tolerance unknown changed unchanged increased decreased "
 static const Command commands[] = {
@@ -52,9 +53,10 @@ static const Command commands[] = {
     {"wait",
      SESSION_OPTS " game pid timeout interval changed increased decreased value stable-for "},
     {"watch", SESSION_OPTS " game pid duration interval "},
-    {"matches", SESSION_OPTS " limit skip "},
+    {"matches", SESSION_OPTS " limit skip slot "},
     {"show", SESSION_OPTS},
-    {"delete", SESSION_OPTS},
+    {"checkpoint", SESSION_OPTS " slot event "},
+    {"delete", SESSION_OPTS " slot "},
     {"list", " dir "}};
 static const char *const errors[] = {"OK",
                                      "IO_ERROR",
@@ -128,7 +130,7 @@ static int parse(Args *a, int argc, char **argv) {
         name = "help";
     if (equal(name, "--version"))
         name = "version";
-    if (session != includes(" show delete list ", name))
+    if (session != includes(SESSION_COMMANDS, name))
         return ARGS;
     for (size_t j = 0; j < sizeof commands / sizeof *commands; j++)
         if (equal(name, commands[j].name))
@@ -186,8 +188,7 @@ static void capabilities(const Args *a, const char *dir) {
         GAME_MAX, YEN_MAX, MAX_LIVE, MAX_STATE, PAGE_MAX, YEN_PATTERN);
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++)
         printf("%s\"%s%s\"", i ? "," : "",
-               includes(" show delete list ", commands[i].name) ? "session " : "",
-               commands[i].name);
+               includes(SESSION_COMMANDS, commands[i].name) ? "session " : "", commands[i].name);
     printf("],\"types\":[");
     for (int i = 0; i < 12; i++)
         printf("%s\"%s\"", i ? "," : "", yen_types[i].name);
@@ -242,6 +243,14 @@ static void page(const Work *w, size_t total) {
         printf("%s{\"offset\":\"0x%" PRIx64 "\",\"value\":\"%s\"}", i ? "," : "",
                (uint64_t)w->rows[i].offset, w->rows[i].text);
     printf("]");
+}
+static int read_slot(char path[1050], const char *dir, const char *name, size_t slot, State *state,
+                     Checkpoint *cp) {
+    snprintf(path, 1050, "%s/yen-%s.%zu.yen", dir, name, slot);
+    int e = yen_load_checkpoint(path, state, cp);
+    if (!e && (cp->slot != slot || !equal(cp->session, name)))
+        return CORRUPT;
+    return e;
 }
 static int acquire(const Args *a, Source *s, const Identity *expected) {
     const char *source = get(a, "source");
@@ -625,11 +634,11 @@ static int run(const Args *a, Work *w) {
                 puts("yen " YEN_VERSION " | use yen COMMAND --help for options");
                 for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
                     printf("  %s%s\n",
-                           includes(" list show delete ", commands[i].name) ? "session " : "",
+                           includes(SESSION_COMMANDS, commands[i].name) ? "session " : "",
                            commands[i].name);
             } else {
                 printf("yen %s%s [--json | --quiet]\nOptions:",
-                       includes(" list show delete ", cmd) ? "session " : "", cmd);
+                       includes(SESSION_COMMANDS, cmd) ? "session " : "", cmd);
                 const char *option = a->cmd->options;
                 while (*option) {
                     option += strspn(option, " ");
@@ -643,7 +652,7 @@ static int run(const Args *a, Work *w) {
         }
         if (!a->quiet) {
             printf("\"usage\":\"yen %s%s [--json | --quiet] %s\"",
-                   includes(" list show delete ", cmd) ? "session " : "", cmd, a->cmd->options);
+                   includes(SESSION_COMMANDS, cmd) ? "session " : "", cmd, a->cmd->options);
             if (equal(cmd, "help")) {
                 printf(",");
                 capabilities(a, dir);
@@ -676,7 +685,12 @@ static int run(const Args *a, Work *w) {
     bool watching = includes(" watch wait ", cmd);
     if (watching && (!get(a, "game") || a->quiet))
         return ARGS;
-    bool existing = watching || refine || matches || show || del || (editing && get(a, "game"));
+    bool checkpoint = equal(cmd, "checkpoint");
+    size_t slot;
+    if (!number(a, "slot", 0, CHECKPOINT_SLOTS, &slot) || ((checkpoint || get(a, "slot")) && !slot))
+        return ARGS;
+    bool existing =
+        checkpoint || watching || refine || matches || show || del || (editing && get(a, "game"));
     if ((existing && !name) || (name && !yen_name(name)) || (get(a, "dir") && !name))
         return ARGS;
     char path[1050];
@@ -690,11 +704,31 @@ static int run(const Args *a, Work *w) {
     Query *q = &w->q;
     Header *h = &w->old.h;
     if (existing) {
-        int e = yen_fetch(path, &w->old);
+        Checkpoint cp = {0};
+        int e;
+        if (slot && !checkpoint) {
+            e = read_slot(path, dir, name, slot, &w->old, &cp);
+        } else
+            e = yen_fetch(path, &w->old);
         if (e)
             return e;
+        if (checkpoint) {
+            const char *event = get(a, "event");
+            if (event && !yen_name(event))
+                return ARGS;
+            cp.slot = slot;
+            strcpy(cp.session, name);
+            if (event)
+                strcpy(cp.event, event);
+            snprintf(path, sizeof path, "%s/yen-%s.%zu.yen", dir, name, slot);
+            e = yen_checkpoint(path, &w->old, &cp);
+            if (!e && !a->quiet)
+                printf("\"session\":\"%s\",\"slot\":%zu,\"total_matches\":%" PRIu64, name, slot,
+                       h->count);
+            return e;
+        }
         if (del) {
-            if ((e = yen_delete(path)))
+            if ((e = yen_delete(path, slot != 0)))
                 return e;
             if (!a->quiet)
                 printf("\"deleted\":true");

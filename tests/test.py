@@ -153,6 +153,39 @@ with tempfile.TemporaryDirectory() as directory:
     run(scan,7)
     assert run('session list')['sessions']==['health']
     assert run('session show --session health')['total_matches']==2
+    parent = Path(directory, 'yen-health.yen')
+    saved = parent.read_bytes()
+    checkpoint = 'session checkpoint --session health --slot '
+    run(checkpoint+'0', 2)
+    run(checkpoint+'9', 2)
+    run(checkpoint+'1 --event ../outside', 2)
+    first = Path(directory, 'yen-health.1.yen')
+    pending = Path(str(first)+'.tmp')
+    pending.write_bytes(b'interrupted')
+    run(checkpoint+'1', 1)
+    assert not first.exists() and pending.read_bytes() == b'interrupted'
+    pending.unlink()
+    assert run(checkpoint+'1 --event start')['total_matches'] == 2
+    original_checkpoint = first.read_bytes()
+    run(checkpoint+'1', 7)
+    assert first.read_bytes() == original_checkpoint
+    run('session delete --session health', 7)
+    assert run('session list')['sessions'] == ['health']
+    impostor = Path(directory, 'yen-impostor.yen')
+    impostor.write_bytes(original_checkpoint)
+    run('session show --session impostor', 11)
+    impostor.unlink()
+    for slot in range(2, 9):
+        run(checkpoint+str(slot))
+    for slot in range(2, 9):
+        run('session delete --session health --slot '+str(slot))
+    for broken in (original_checkpoint[:-1], original_checkpoint + b'x',
+                   original_checkpoint[:216] + b'\xff'*8 + original_checkpoint[224:]):
+        first.write_bytes(broken)
+        run('session delete --session health --slot 1', 11)
+        assert first.exists()
+    first.write_bytes(original_checkpoint)
+    assert parent.read_bytes() == saved
     run('refine --input small --session health --changed',13)
     Path(directory, 'yen-health.yen.tmp').touch()
     run('refine --input damaged.bin --session health --decreased',1)
@@ -163,6 +196,8 @@ with tempfile.TemporaryDirectory() as directory:
         run(command+' --session health', 2)
         run(command+' --session health --game Game.exe', 7)
         run(command+' --session health --game Game.exe --offset 256', 2)
+    run('session delete --session health --slot 1')
+    assert not first.exists()
     run('session delete --session health')
     run('matches --session health',7)
     run(scan)
@@ -187,6 +222,9 @@ with tempfile.TemporaryDirectory() as directory:
         f.truncate(16<<20)
     run('scan --input large --type u8 --unknown --timeout 1',8)
     assert run('scan --input large --type u8 --unknown --limit 0')['total_matches']==16<<20
+    run('scan --input large --type u8 --unknown --end 65537 --session dense --limit 0')
+    run('session checkpoint --session dense --slot 1', 12)
+    assert not Path(directory, 'yen-dense.1.yen').exists()
     print(calls,'CLI checks passed, schema validation:', bool(validator))
 
 with tempfile.TemporaryDirectory() as directory:

@@ -58,8 +58,10 @@ with tempfile.TemporaryDirectory() as directory:
     first = check("scan --type i32 --value 100 --limit 0", game)
     assert first["total_matches"] >= 3
     check("watch", game, 16)
+    check("session checkpoint --slot 1 --event start", ["--session", "health"])
     transient = [*target, "--session", "temporary"]
     assert check("scan --type i32 --value 176402833", transient)["total_matches"] == 1
+    check("session checkpoint --slot 1", ["--session", "temporary"])
     check("write --expect 100 --value 90", game, 16)
     check("write --expect 100 --value 90 --offset 256", game, 2)
     check("scan --type bytes --value AA", [*target, "--session", "bad"], 2)
@@ -87,6 +89,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("matches --session health", [])["matches"] == narrowed["matches"]
     session = Path(directory, "yen-health.yen")
     original = session.read_bytes()
+    check("session checkpoint --slot 2 --event spend", ["--session", "health"])
+    checkpoint = Path(directory, "yen-health.2.yen")
+    before = checkpoint.read_bytes()
+    check("write --expect 75 --value 90 --slot 2", game, 2)
     for flags in ("--interval 0", "--interval 9", "--interval 1001", "--duration 60001",
                   "--duration 0", "--duration 6010 --interval 10"):
         check("watch " + flags, game, 2)
