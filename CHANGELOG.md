@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 · Development preview
+
+- Replay a derived balance with shuffled layouts, noisy copies and a held-out purchase (JOJ-678).
+- Capture a bounded baseline before the first action, independent of the display scan (JOJ-679).
+- Record player reports and group sampled changes without exposing candidate addresses (JOJ-680).
+- Suggest an independent action or idle check for tied behavior and report evidence gaps (JOJ-681).
+
+Behavioral frames contain private data. Use `forget` to remove them independently of editable sessions.
+Discovery covers aligned little-endian i32 values and cannot establish which field controls a balance.
+
 ## 0.6.0 · Development preview
 
 - Retain up to eight immutable checkpoints per session with explicit cleanup (JOJ-675).
