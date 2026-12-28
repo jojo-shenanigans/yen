@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 · Development preview
+
+- Benchmark agent decisions, tool calls and token costs against v0.3.1 (JOJ-668).
+- Check capabilities and access without disclosing the working directory with `doctor --no-path` (JOJ-669).
+- Use counts and refinement results directly to reduce calls and skill loading (JOJ-670).
+
 ## 0.3.1 · 2026-12-28
 
 - Accept explicit `--source dump` for file writes and restores.
