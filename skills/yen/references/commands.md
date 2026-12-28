@@ -79,3 +79,9 @@ up to 4294967295 are optional except for idle, which rejects them. After a gap u
 unknown for the next successful sample. Keep the same instance or matching file
 layout. Stop after seven events. Use `yen groups --session points --json` for
 counts and event evidence. Never use a group to authorize a write.
+
+For tied behavior call `yen suggest --session points --json` before asking for
+another action. Ask for the indicated independent gain, purchase or idle refresh
+only if the user can safely perform it. Never automate play. Record the actual
+outcome. On evidence_gap, report the reason and stop. Neither synchronized
+movement nor a recommendation proves which field controls the display.

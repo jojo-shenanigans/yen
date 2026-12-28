@@ -301,12 +301,15 @@ with tempfile.TemporaryDirectory() as directory:
     with Path(directory, 'oversized').open('xb') as f:
         f.truncate((16 << 20)+1)
     run(baseline+' --input oversized', 12)
+    suggest = 'suggest --session points'
+    assert run(suggest)['reason'] == 'missing_baseline'
     groups = 'groups --session points'
     record = 'record --session points --event '
     assert run(groups)['coverage'] == 'missing'
     run(record+'idle --input turn1.bin', 7)
     run(baseline+' --input turn0.bin')
     assert not run(groups)['events']
+    assert run(suggest)['reason'] == 'no_actionable_tie'
     for label in ('gain', 'idle --amount 5', 'earn --amount 0', 'spend --amount 4294967296'):
         run(record+label+' --input turn1.bin', 2)
     run(record+'spend --input missing', 3)
@@ -319,19 +322,46 @@ with tempfile.TemporaryDirectory() as directory:
         assert 'matches' not in summary and sum(summary['groups'].values()) == 128
         assert summary['events'][-1]['reported'] == event
         if i == 2:
+            assert run(suggest) == dict(coverage='complete', retained=128, excluded=0,
+                                        next='earn', reason='independent_change')
             assert summary['groups']['synchronized'] == 4
             assert summary['groups']['inverse'] == 1
         if i == 3:
             assert summary['events'][-1]['contradictions'] == 1
     assert summary['groups'] == dict(stable=122, increasing=2, decreasing=1,
                                      inverse=0, synchronized=2, mixed=1), summary
+    assert run(suggest)['reason'] == 'indistinguishable'
     run(record+'unknown --input turn4.bin')
     run(record+'earn --input turn4.bin')
     run(record+'idle --input turn4.bin')
     run(record+'idle --input turn4.bin', 12)
+    assert run(suggest)['reason'] == 'retention_limit'
     lost = Path(directory, 'yen-points.b3.yen')
     lost.unlink()
     run(groups, 14)
     assert run('forget --session points')['removed'] == 7
+
+for unavailable in (False, True):
+    with tempfile.TemporaryDirectory() as directory:
+        trace = replay(directory, unavailable=unavailable, collection=not unavailable, validate=True)
+        for i, (event, amount, _) in enumerate(trace):
+            if i == 0:
+                run(baseline+' --input turn0.bin')
+                continue
+            args = f' --amount {amount}' if amount else ''
+            run(record+event+args+f' --input turn{i}.bin')
+            if i in (4, 5):
+                assert run(suggest)['next'] == 'evidence_gap'
+                assert run(groups)['groups']['synchronized'] == 2
+
+with tempfile.TemporaryDirectory() as directory:
+    for i, value in enumerate((0, 5, 3, 3)):
+        Path(directory, f'turn{i}.bin').write_bytes(struct.pack('<ii', value, value))
+    run(baseline+' --input turn0.bin')
+    for i, (event, expected) in enumerate(zip(('earn','spend','idle'),
+                                               ('spend','idle','evidence_gap')), 1):
+        run(record+event+f' --input turn{i}.bin')
+        assert run(suggest)['next'] == expected
+    run('write --session points --game Game.exe --expect 3 --value 5 --dry-run', 7)
 
 print(calls, 'checks including skill and discovery examples passed')

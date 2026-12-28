@@ -84,3 +84,22 @@ document for the entire observation window.
 With checkpoint and resume guidance, the four cold replays used 888, 814,
 814 and 870 tokens (3,386 total, 33.5% below v0.3.1). These cases include
 discovery but do not run the optional checkpoint workflow.
+
+## Behavioral follow-ups
+
+Run `python3 benchmarks/discovery.py build/yen`. After the same two purchases,
+a scripted generic user repeats two more purchases before a gain and idle check.
+The guided replay follows the next distinct action. Both request a suggestion
+at each step and finish with the same two synchronized candidates. Counts cover
+the baseline, records, suggestions and final groups response, including newlines.
+
+| Replay | Follow-up turns | CLI calls | JSON bytes |
+| --- | ---: | ---: | ---: |
+| Generic | 4 | 13 | 2,256 |
+| Guided | 2 | 9 | 1,562 |
+
+These macOS arm64 fixture results depend on the scripted choices. They do not
+estimate how often real users would repeat a purchase or uncover a source.
+
+With the behavioral commands and skill guidance, the four cold agent replays
+used 921, 847, 847 and 903 tokens (3,518 total, 30.9% below v0.3.1).

@@ -48,6 +48,7 @@ static const Command commands[] = {
     {"snapshot", INPUT " output "},
     {"baseline", SESSION_OPTS " game " INPUT " candidates timeout "},
     {"record", SESSION_OPTS " game " INPUT " event amount timeout "},
+    {"suggest", SESSION_OPTS " timeout "},
     {"groups", SESSION_OPTS " timeout "},
     {"forget", SESSION_OPTS},
     {"scan", " game " INPUT TYPE RANGE FILTER SESSION_OPTS},
@@ -717,6 +718,34 @@ static int record(const Args *a, Work *w, const char *dir, const char *name, con
                w->next.set.count, w->next.invalidated_candidates);
     return e;
 }
+static void suggest(const Trace *trace) {
+    const Behavior *b = &trace->behavior;
+    bool earned = false, spent = false, idle = false;
+    for (size_t i = 1; i < trace->count; i++) {
+        enum action action = b->events[i].action;
+        earned |= action == EARN;
+        spent |= action == SPEND;
+        idle |= action == IDLE;
+    }
+    size_t tied =
+        b->counts[SYNCHRONIZED] > b->counts[INVERSE] ? b->counts[SYNCHRONIZED] : b->counts[INVERSE];
+    const char *next = "evidence_gap", *reason;
+    if (!trace->count)
+        reason = "missing_baseline";
+    else if (trace->count == FRAME_LIMIT)
+        reason = "retention_limit";
+    else if (tied < 2)
+        reason = "no_actionable_tie";
+    else if (earned != spent) {
+        next = earned ? "spend" : "earn";
+        reason = "independent_change";
+    } else if (!idle) {
+        next = "idle";
+        reason = "check_drift";
+    } else
+        reason = "indistinguishable";
+    printf(",\"next\":\"%s\",\"reason\":\"%s\"", next, reason);
+}
 static int summarize(const Args *a, Trace *trace, Work *w) {
     size_t n = trace->count;
     const Candidates *frames[FRAME_LIMIT];
@@ -733,6 +762,10 @@ static int summarize(const Args *a, Trace *trace, Work *w) {
         coverage(&trace->frames[0], &trace->base);
     else
         printf("\"coverage\":\"missing\",\"retained\":0,\"excluded\":null");
+    if (equal(a->cmd->name, "suggest")) {
+        suggest(trace);
+        return OK;
+    }
     printf(",\"expired\":%zu,\"groups\":{", n ? frames[0]->count - frames[n - 1]->count : 0);
     const char *const labels[] = {"stable",  "increasing",   "decreasing",
                                   "inverse", "synchronized", "mixed"};
@@ -1072,10 +1105,10 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "list"))
         return yen_list(dir, a->quiet);
-    if (includes(" baseline forget record groups ", cmd)) {
+    if (includes(" baseline forget record groups suggest ", cmd)) {
         if (!name || !yen_name(name))
             return ARGS;
-        if (includes(" record groups ", cmd))
+        if (includes(" record groups suggest ", cmd))
             return behavior_command(a, w, dir, name);
         return equal(cmd, "forget") ? forget(a, dir, name) : baseline(a, w, dir, name);
     }

@@ -91,3 +91,9 @@ Stable means unchanged throughout. Synchronized and inverse require matching eve
 known event in the corresponding direction and no unexplained changes. Remaining
 traces are increasing, decreasing or mixed by the signs of their nonzero deltas.
 Counts preserve ties. No group identifies an editable location.
+
+Suggest returns coverage and a single next observation. Independent change tests
+the unobserved direction of a synchronized or inverse tie. Once both directions
+are covered, idle tests drift. The command returns evidence_gap if the baseline
+is missing, the trace is full, neither group has a tie or those checks have been
+exhausted. Suggestions describe possible tests, never causes or write targets.
