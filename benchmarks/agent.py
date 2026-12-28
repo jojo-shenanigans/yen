@@ -35,8 +35,15 @@ def compatible(doc, version, live=False):
         return False
     if live and (r['platform'], r['arch']) != ('windows', 'x86_64'):
         return False
-    return any(s.get('kind') == ('runtime' if live else 'dump') and s.get('available') is True
-               and (not live or s.get('game_scan') is True) for s in r.get('sources', []))
+    commands = r.get('commands')
+    versions = r.get('session_versions')
+    sources = r.get('sources')
+    if (not isinstance(commands, list) or not all(c in commands for c in ('scan', 'refine'))
+            or not isinstance(versions, list) or (3 if live else 1) not in versions
+            or not isinstance(sources, list)):
+        return False
+    return any(isinstance(s, dict) and s.get('kind') == ('runtime' if live else 'dump') and s.get('available') is True
+               and (not live or s.get('game_scan') is True) for s in sources)
 
 
 def decision(doc):

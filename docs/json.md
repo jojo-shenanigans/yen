@@ -149,3 +149,26 @@ contains mutation="uncertain", requested_bytes and bytes_reported. The latter
 is the count returned by the OS. Even a full count cannot confirm final state.
 The diagnostic omits addresses and memory contents. A failure before any
 transfer has no mutation receipt. Missing output cannot prove nothing changed.
+
+## Stable interface from 1.0
+
+Within 1.x, preserve documented command and option meanings, JSON v1 required
+fields and types, numeric strings, exit codes and error codes. Ignore additional
+fields. Human output, wording, help layout, test tools, internal file layouts
+and experimental `discover` are excluded. Help in JSON retains a usage string.
+Announce deprecations in the changelog and command reference for at least two
+minor releases before removal in a new major. Safety fixes may reject unsafe
+inputs immediately. A breaking JSON change also requires a new schema version.
+
+Use the matching packaged skill. Require the command, type, operator, source
+rights and session version in doctor before use. Missing flags grant nothing.
+Stop on unknown outcomes. Never infer write permission from recognition of a
+session or from a successful search.
+
+Keep private state on its original platform and ABI. 1.x reads valid session
+versions 1 through 4 there. Older tools may reject newer formats. Checkpoints
+and behavior evidence are local working data, not portable archives. On exit
+11 preserve the rejected file, rescan into a fresh name and rebuild evidence.
+Never patch a header. File restore needs the untouched original and a new output.
+Game restore requires the same live identity, session, guards and expected
+value. Refinement changes the restore point. Rescanning cannot recover it.

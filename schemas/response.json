@@ -121,6 +121,7 @@
         "op": {"type":"string"},
         "size": {"type":"integer"},
         "align": {"type":"integer"},
+        "session_versions": {"type":"array","items":{"type":"integer","minimum":1},"uniqueItems":true},
         "session_access": {"type":"boolean"},
         "temp_access": {"type":"boolean"},
         "readable": {"type":"boolean"},

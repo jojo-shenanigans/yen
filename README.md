@@ -4,6 +4,8 @@
 
 [Commands](skills/yen/references/commands.md) · [CrossOver and Wine](docs/compatibility.md) · [Agent Skill](skills/yen/SKILL.md)
 
+See the [1.x compatibility contract](docs/json.md) before automating edits.
+
 ## Which 100 is your health?
 
 Your current health and maximum health both start at **100**. Take a hit and only one drops to **75**.

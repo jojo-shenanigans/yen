@@ -55,7 +55,7 @@ exe, sandbox = sys.argv[-2:]
 calls = 0
 
 
-def run(args, status=0):
+def run(args, status=0, expected=None):
     global calls
     proc = subprocess.run([*launcher, exe, *shlex.split(args), '--json'],
                           cwd=directory, capture_output=True, timeout=45)
@@ -64,6 +64,17 @@ def run(args, status=0):
     if validator:
         validator.validate(doc)
     assert doc['ok'] == (not status), doc
+    if expected:
+        if validator:
+            validator.validate(expected)
+        assert doc['command'] == expected['command'] and doc['schema_version'] == 1
+        if status:
+            assert doc['error']['code'] == expected['error']['code']
+            assert doc['error']['retryable'] is False
+        elif 'usage' in expected['result']:
+            assert set(expected['result']['usage'].split()) <= set(doc['result']['usage'].split())
+        else:
+            assert expected['result'].items() <= doc['result'].items()
     calls += 1
     return doc.get('result')
 
@@ -81,6 +92,23 @@ with tempfile.TemporaryDirectory() as directory:
     assert Path(directory, 'initial.bin').read_bytes() == Path(directory, 'reset.bin').read_bytes()
     assert run('version')['version'] == version
     caps = run('capabilities')
+    assert set(range(1, 5)) <= set(caps['session_versions'])
+    assert {'scan', 'context', 'session history', 'restore'} <= set(caps['commands'])
+    contract = json.loads((root/'tests/contract-0.3.1.json').read_text())
+    Path(directory, 'max1').write_bytes(b'\xff' * 8)
+    for example in contract['examples']:
+        run(example['args'], example['status'], example['response'])
+    legacy = Path(directory, 'yen-compat1.yen')
+    data = bytearray.fromhex(contract['session'])
+    legacy.write_bytes(data)
+    assert run('matches --session compat1')['matches'][0]['value'] == str(2**64-1)
+    assert legacy.read_bytes() == data
+    data[0] = 255
+    seal(data)
+    legacy.write_bytes(data)
+    run('refine --input max1 --session compat1 --unchanged', 11)
+    assert legacy.read_bytes() == data
+    legacy.unlink()
     doctor = run('doctor')
     assert doctor['cwd']
     private = run('doctor --no-path')
@@ -289,7 +317,9 @@ def seal(data):
 check_fixture()
 with tempfile.TemporaryDirectory() as directory:
     subprocess.run([*launcher, sandbox], cwd=directory, check=True, timeout=45)
-    workflow = (root/'skills/yen/references/workflows.md').read_text()
+    skill = Path(os.getenv('YEN_TEST_SKILL', root/'skills/yen'))
+    workflow = (skill/'references/workflows.md').read_text()
+    assert f'target {version} and schema 1' in (skill/'SKILL.md').read_text()
     for line in workflow.splitlines():
         if line.startswith('yen '):
             assert line.endswith(' --json')

@@ -7,10 +7,12 @@ from agent import VERSION, compatible, decision
 
 runtime = dict(kind='runtime', available=True, game_scan=True)
 result = dict(version=VERSION, platform='windows', arch='x86_64', cwd=None,
-              session_access=True, sources=[runtime])
+              commands=["scan", "refine"], session_versions=[3], session_access=True, sources=[runtime])
 doctor = dict(command='doctor', ok=True, schema_version=1, result=result)
 assert compatible(doctor, VERSION, live=True)
-for failed in (None, '', dict(doctor, result={}), dict(doctor, ok=False),
+for failed in (dict(doctor, result=dict(result, commands=[])),
+               dict(doctor, result=dict(result, session_versions=[1])),
+               dict(doctor, result=dict(result, sources=[None])), None, '', dict(doctor, result={}), dict(doctor, ok=False),
                dict(doctor, schema_version=2),
                dict(doctor, result=dict(result, cwd='/private')),
                dict(doctor, result=dict(result, session_access=False)),
