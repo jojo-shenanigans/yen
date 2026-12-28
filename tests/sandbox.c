@@ -4,7 +4,48 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#ifdef _WIN32
+static volatile uint32_t *counters(void) {
+    volatile uint32_t *p = VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (p) {
+        p[0] = p[1022] = 314159265;
+        p[2] = 17;
+        p[1024] = 29;
+        p[3] = p[1025] = 71;
+    }
+    return p;
+}
+
+static int precision(void) {
+    volatile uint32_t *p = counters();
+    if (!p)
+        return 1;
+    printf("%" PRIu32 " 0x%" PRIxPTR "\n", (uint32_t)GetCurrentProcessId(), (uintptr_t)p);
+    fflush(stdout);
+    int moved = 0;
+    for (int i = 0; i < 36000; i++) {
+        Sleep(5);
+        if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
+            return 0;
+        p[1023]++;
+        if (!moved && GetFileAttributesA("replace.fixture") != INVALID_FILE_ATTRIBUTES) {
+            volatile uint32_t *next = counters();
+            if (!next || !VirtualFree((void *)p, 0, MEM_RELEASE))
+                return 1;
+            p = next;
+            moved = 1;
+            printf("0x%" PRIxPTR "\n", (uintptr_t)p);
+            fflush(stdout);
+        }
+    }
+    return 1;
+}
+#endif
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1], "precision"))
+        return precision();
+#endif
     unsigned char data[512] = {0};
     uint32_t stats[] = {100, 100, 1234, 500, 8, 1, UINT32_MAX, 0x80000000};
     float position[] = {1.25f, -2.5f, 0.5f};

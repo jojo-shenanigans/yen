@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdio.h>
 #include <windows.h>
 
@@ -30,7 +31,7 @@ static BOOL close_fixture(HANDLE handle) {
 
 static BOOL write_fixture(HANDLE process, LPVOID address, LPCVOID data, SIZE_T size,
                           SIZE_T *count) {
-    fputs("write-call\n", stderr);
+    fprintf(stderr, "write-call:%" PRIxPTR ":%zu\n", (uintptr_t)address, size);
     return WriteProcessMemory(process, address, data, size, count);
 }
 

@@ -18,20 +18,27 @@ launcher = sys.argv[1:-2]
 yen, sandbox = sys.argv[-2:]
 
 
-def start(directory):
-    child = subprocess.Popen([*launcher, sandbox, "live"], cwd=directory,
+def start(directory, mode="live"):
+    child = subprocess.Popen([*launcher, sandbox, mode], cwd=directory,
                              stdout=subprocess.PIPE, text=True)
     pid, base = child.stdout.readline().split()
     return child, ["--source", "runtime", "--pid", pid, "--base", base, "--length", "512"]
 
 
 with tempfile.TemporaryDirectory() as directory:
+    ranges = []
+
     def check(command, source, code=0, binary=yen, writes=None):
         proc = subprocess.run([*launcher, binary, *command.split(), *source, "--json"],
                               cwd=directory, capture_output=True, timeout=30)
         assert proc.returncode == code, (proc.stdout, proc.stderr)
         if writes is not None:
-            assert proc.stderr.count(b"write-call") == writes, proc.stderr
+            ranges.clear()
+            for line in proc.stderr.splitlines():
+                if line.startswith(b"write-call:"):
+                    _, address, width = line.split(b":")
+                    ranges.append((int(address,16), int(width)))
+            assert len(ranges)==writes and all(width==4 for _,width in ranges), proc.stderr
             assert proc.stderr.count(b"write-access") == writes, proc.stderr
             assert b"writer-still-open" not in proc.stderr
         data = json.loads(proc.stdout)
@@ -234,3 +241,37 @@ with tempfile.TemporaryDirectory() as directory:
     check("restore --expect 90", game, 13)
     Path(directory, "stop.fixture").touch()
     other.wait(timeout=90)
+
+    # Isolate the duplicate counter experiment from the other live scenarios.
+    Path(directory, "stop.fixture").unlink()
+    child, region = start(directory, "precision")
+    region[-1] = "8192"
+    target = ["--game", "yen-sandbox.exe", "--pid", region[3]]
+    duplicates = [*target, "--session", "duplicates"]
+
+    def field(offset):
+        return int(check(f"read --type u32 --offset {offset}", region)["value"])
+
+    def probe(command, args, code=0):
+        if os.getenv("YEN_TEST_READBACK"):
+            return instrument(command, args, code=code)
+        return check(command, args, code)
+
+    try:
+        found = check("scan --type u32 --value 314159265", duplicates)
+        assert found["total_matches"] == 2
+        tick = field(4092)
+        change = "write --expect 314159265 --value 987654321"
+        probe(change, duplicates, 16)
+        assert field(0) == field(4088) == 314159265
+        assert field(4092) > tick
+        Path(directory, "replace.fixture").touch()
+        replacement = child.stdout.readline().strip()
+        assert replacement and int(replacement, 16) != int(region[5], 16)
+        expired = check("refine --unchanged", duplicates)
+        assert expired["total_matches"] == 0 and expired["invalidated_candidates"] == 2
+        region[5] = replacement
+        assert field(0) == field(4088) == 314159265
+    finally:
+        Path(directory, "stop.fixture").touch()
+        child.wait(timeout=90)
