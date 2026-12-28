@@ -5,11 +5,12 @@
 | macOS 26.6.2 arm64 | Verified working for files | Apple Clang 21 Release and sanitizer CTest |
 | CrossOver Preview 20260702 on Apple M5 Max | Verified working for tested operations | x86-64 CLI suite plus controlled process tests |
 | macOS native live access | Unsupported | Structured exit 9 |
-| Windows x64 native | Untested locally | Windows CI required |
-| Linux x64 native and Wine | Untested locally | Linux and Wine jobs required |
+| Windows x64 native | Verified working for files and controlled runtime | [Prior native test](https://github.com/jojo-shenanigans/yen/actions/runs/52212197534/job/161458556580) |
+| Linux x64 native | Verified working for files | [Linux tests](https://github.com/jojo-shenanigans/yen/actions/runs/52212197534/job/161458556506) |
+| Wine | See the current validation run | MinGW-w64 cross-build and controlled runtime tests |
 | Live writes | Unsupported | No process write rights |
 
-The private Windows package was built from the repository root with Zig 0.14.1 as a C cross-compiler. Use an empty build-win directory. Build the sandbox separately by replacing the three source paths with tests/sandbox.c and the output with build-win/yen-sandbox.exe.
+All hosted builds and packaging run on Linux. Native Windows results above are historical. The local Windows package was built from the repository root with Zig 0.14.1 as a C cross-compiler. Use an empty build-win directory. Build the sandbox separately by replacing the three source paths with tests/sandbox.c and the output with build-win/yen-sandbox.exe.
 
 ```sh
 zig cc -target x86_64-windows-gnu -std=c17 -O2 -s -Wall -Wextra -Werror src/core.c src/main.c src/storage.c -o build-win/yen.exe

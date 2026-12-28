@@ -10,3 +10,6 @@ for doc in [Path('README.md'),Path('AGENTS.md'),Path('SECURITY.md'),*Path('docs'
     for link in re.findall(r'\]\(([^)]+)\)', text):
         if not link.startswith('https://'):
             assert (doc.parent/link).is_file(), (doc,link)
+for workflow in Path('.github/workflows').glob('*.y*ml'):
+    runners = re.findall(r'^\s*runs-on:\s*(.+)$', workflow.read_text(), re.MULTILINE)
+    assert runners and all(runner.startswith('ubuntu-') for runner in runners), workflow

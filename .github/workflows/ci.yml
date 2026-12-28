@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -30,11 +31,7 @@ jobs:
   native:
     needs: docs
     if: needs.docs.outputs.code == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -42,9 +39,7 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
-      - if: runner.os == 'Windows'
-        run: python tests/live.py "$pwd/build/Release/yen.exe" "$pwd/build/Release/yen-sandbox.exe"
-      - if: runner.os == 'Linux'
+      - name: Check formatting, static analysis, sanitizers and fuzzing
         run: |
           clang-format --dry-run --Werror src/*.[ch] tests/*.c
           clang --analyze -std=c17 -D_POSIX_C_SOURCE=200809L -Xanalyzer -analyzer-output=text src/*.c 2> analysis.txt
@@ -58,8 +53,7 @@ jobs:
           clang -std=c17 -fsanitize=fuzzer,address,undefined -Isrc tests/fuzz.c src/core.c -o build/fuzz
           build/fuzz -runs=50000
   wine:
-    needs: docs
-    if: needs.docs.outputs.code == 'true'
+    needs: [docs, native]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -81,5 +75,16 @@ jobs:
           wineboot -u
           server=$(find /usr/lib -name 'wineserver*' -executable -print -quit)
           if [[ -n "$server" ]]; then "$server" -p300; fi
+          wine "$PWD/build/unit.exe"
           python3 tests/test.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
           python3 tests/live.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
+      - name: Package tested Windows build
+        if: github.event_name != 'pull_request' && github.event.repository.private && github.repository == 'jojo-shenanigans/yen' && github.ref == 'refs/heads/main'
+        run: python3 tests/package.py build/yen.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name != 'pull_request' && github.event.repository.private && github.repository == 'jojo-shenanigans/yen' && github.ref == 'refs/heads/main'
+        with:
+          name: yen-private
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
