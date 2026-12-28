@@ -1,4 +1,4 @@
-"""Package only the portable executable, license, README and separate skill."""
+"""Package the CLI with its README assets and the skill separately."""
 import hashlib
 import sys
 import zipfile
@@ -9,13 +9,18 @@ assert exe.name == 'yen.exe' and exe.read_bytes()[:2] == b'MZ'
 prefix = Path('dist/yen-0.2.1')
 prefix.parent.mkdir(exist_ok=True)
 checksums = []
-for label, files in [('windows-x64', [exe, Path('LICENSE'), Path('README.md')]),
-                     ('skill', [Path('skills/yen/SKILL.md'), *sorted(Path('skills/yen/references').glob('*.md'))])]:
+windows_files = [exe, Path('LICENSE'), Path('README.md'), Path('docs/banner.png'),
+                 Path('THIRD_PARTY_NOTICES.md')]
+skill_files = [Path('skills/yen/SKILL.md'), *sorted(Path('skills/yen/references').glob('*.md'))]
+for label, files in [('windows-x64', windows_files), ('skill', skill_files)]:
     dest = Path(f'{prefix}-{label}.zip')
     with zipfile.ZipFile(dest, 'w') as archive:
         for file in files:
             assert file.is_file() and not file.is_symlink()
-            name = file.relative_to('skills').as_posix() if label=='skill' else file.name
+            if label == 'skill':
+                name = file.relative_to('skills').as_posix()
+            else:
+                name = file.name if file == exe else file.as_posix()
             archive.writestr(zipfile.ZipInfo(name), file.read_bytes(), zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(dest) as archive:
         assert archive.testzip() is None
