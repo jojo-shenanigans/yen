@@ -97,3 +97,17 @@ the unobserved direction of a synchronized or inverse tie. Once both directions
 are covered, idle tests drift. The command returns evidence_gap if the baseline
 is missing, the trace is full, neither group has a tie or those checks have been
 exhausted. Suggestions describe possible tests, never causes or write targets.
+
+## Known balance series
+
+`relate --session points --balance 33,23,8,8,42,37 --earned 1 --spent 2`
+checks two known one-based baseline ordinals in one behavioral trace against
+reported decimal i32 balances, one per frame. IDs are local to that baseline.
+Supply only independently identified IDs. The last frame is a held-out earn
+or spend. Earlier frames must independently change each operand. Each earn
+increases only earned, each purchase increases only spent, and idle changes
+neither. Reported amounts must match. Unknown actions leave a gap.
+
+The verdict is consistent, contradicted, overflow or inconclusive. first_issue
+identifies the first conflicting or unusable frame (one-based). A consistent
+fit leaves uniqueness untested. File alignment still depends on provenance.

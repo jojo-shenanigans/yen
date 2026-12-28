@@ -62,4 +62,15 @@ typedef struct {
     Event events[FRAME_LIMIT];
 } Behavior;
 bool yen_group(const Candidates *const *, size_t, bool, Behavior *);
+typedef struct {
+    int32_t value[FRAME_LIMIT];
+} Series;
+enum verdict { UNRESOLVED, CONSISTENT, CONTRADICTED, OUT_OF_RANGE };
+typedef struct {
+    enum verdict verdict;
+    size_t frame;
+} Check;
+bool yen_balances(const char *, size_t, Series *);
+bool yen_series(const Candidates *const *, size_t, bool, size_t, Series *);
+Check yen_relation(const Event *, size_t, const Series *, const Series *, const Series *);
 #endif

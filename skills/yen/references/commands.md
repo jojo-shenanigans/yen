@@ -85,3 +85,8 @@ another action. Ask for the indicated independent gain, purchase or idle refresh
 only if the user can safely perform it. Never automate play. Record the actual
 outcome. On evidence_gap, report the reason and stop. Neither synchronized
 movement nor a recommendation proves which field controls the display.
+
+For two known baseline ordinals use `yen relate --session points --balance 33,23,8,8,42,37 --earned 1 --spent 2 --json`.
+Use the actual reported values in frame order. Reserve a separate final purchase
+or gain after observing both actions independently. Never infer persistence or
+permission to write from arithmetic agreement.

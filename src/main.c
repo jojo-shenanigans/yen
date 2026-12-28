@@ -48,6 +48,7 @@ static const Command commands[] = {
     {"snapshot", INPUT " output "},
     {"baseline", SESSION_OPTS " game " INPUT " candidates timeout "},
     {"record", SESSION_OPTS " game " INPUT " event amount timeout "},
+    {"relate", SESSION_OPTS " balance earned spent timeout "},
     {"suggest", SESSION_OPTS " timeout "},
     {"groups", SESSION_OPTS " timeout "},
     {"forget", SESSION_OPTS},
@@ -783,14 +784,43 @@ static int summarize(const Args *a, Trace *trace, Work *w) {
     printf("]");
     return OK;
 }
+static int relate(const Args *a, const Trace *trace, Work *w) {
+    size_t n = trace->count, earned_id, spent_id;
+    if (!n)
+        return SESSION;
+    Series balance, earned, spent;
+    if (!yen_balances(get(a, "balance"), n, &balance) ||
+        !number(a, "earned", 0, CHECKPOINT_COUNT, &earned_id) || !earned_id ||
+        !number(a, "spent", 0, CHECKPOINT_COUNT, &spent_id) || !spent_id || earned_id == spent_id)
+        return ARGS;
+    const Candidates *frames[FRAME_LIMIT];
+    for (size_t i = 0; i < n; i++)
+        frames[i] = &trace->frames[i].set;
+    bool game = trace->frames[0].h.version >= 2;
+    if (!yen_series(frames, n, game, earned_id, &earned) ||
+        !yen_series(frames, n, game, spent_id, &spent))
+        return STALE;
+    Check check = yen_relation(trace->behavior.events, n, &balance, &earned, &spent);
+    if (expired(w))
+        return TIMEOUT;
+    if (!a->quiet) {
+        const char *labels[] = {"inconclusive", "consistent", "contradicted", "overflow"};
+        printf("\"verdict\":\"%s\",\"fit_frames\":%zu,\"holdout\":%zu,\"uniqueness\":\"untested\"",
+               labels[check.verdict], n - 1, n);
+        if (check.frame)
+            printf(",\"first_issue\":%zu", check.frame);
+    }
+    return OK;
+}
 static int behavior_command(const Args *a, Work *w, const char *dir, const char *name) {
     if (!number(a, "timeout", 5000, 60000, &w->timeout) || !w->timeout)
         return ARGS;
     Trace trace = {0};
     int e = read_trace(&trace, dir, name, w);
     if (!e)
-        e = equal(a->cmd->name, "record") ? record(a, w, dir, name, &trace)
-                                          : summarize(a, &trace, w);
+        e = equal(a->cmd->name, "relate")   ? relate(a, &trace, w)
+            : equal(a->cmd->name, "record") ? record(a, w, dir, name, &trace)
+                                            : summarize(a, &trace, w);
     for (size_t i = 0; i < FRAME_LIMIT; i++) {
         free(trace.frames[i].set.bits);
         free(trace.frames[i].set.values);
@@ -1105,10 +1135,10 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "list"))
         return yen_list(dir, a->quiet);
-    if (includes(" baseline forget record groups suggest ", cmd)) {
+    if (includes(" baseline forget record groups suggest relate ", cmd)) {
         if (!name || !yen_name(name))
             return ARGS;
-        if (includes(" record groups suggest ", cmd))
+        if (includes(" record groups suggest relate ", cmd))
             return behavior_command(a, w, dir, name);
         return equal(cmd, "forget") ? forget(a, dir, name) : baseline(a, w, dir, name);
     }

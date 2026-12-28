@@ -356,3 +356,88 @@ bool yen_group(const Candidates *const *frames, size_t n, bool game, Behavior *r
     }
     return true;
 }
+
+bool yen_balances(const char *text, size_t n, Series *out) {
+    if (!text || !n || n > FRAME_LIMIT)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        bool negative = *text == '-';
+        const char *digits = text + negative;
+        size_t len = strspn(digits, "0123456789");
+        if (!len || len > 10 || (len > 1 && digits[0] == '0'))
+            return false;
+        int64_t value = 0;
+        for (size_t j = 0; j < len; j++)
+            value = value * 10 + (digits[j] - '0');
+        if (negative)
+            value = -value;
+        if (value < INT32_MIN || value > INT32_MAX)
+            return false;
+        out->value[i] = (int32_t)value;
+        text = digits + len;
+        if (i + 1 < n && *text++ != ',')
+            return false;
+    }
+    return !*text;
+}
+
+// IDs are one-based baseline ordinals, never live addresses.
+bool yen_series(const Candidates *const *frames, size_t n, bool game, size_t id, Series *series) {
+    if (!n || n > FRAME_LIMIT || !id || id > frames[0]->count)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        const Candidates *s = frames[i];
+        size_t k = id - 1;
+        if (game && i) {
+            const Location *locations = (const Location *)s->bits;
+            Location target = ((const Location *)frames[0]->bits)[k];
+            size_t end = s->count;
+            k = 0;
+            while (k < end) {
+                size_t mid = k + (end - k) / 2;
+                if (locations[mid].address < target.address)
+                    k = mid + 1;
+                else
+                    end = mid;
+            }
+            if (k == s->count || locations[k].address != target.address ||
+                locations[k].allocation != target.allocation)
+                return false;
+        }
+        if (k >= s->count)
+            return false;
+        memcpy(&series->value[i], s->values + 4 * k, 4);
+    }
+    return true;
+}
+
+static bool role_step(const Series *s, size_t i, const Event *e, enum action role) {
+    int64_t delta = (int64_t)s->value[i] - s->value[i - 1];
+    return e->action == role ? delta > 0 && (!e->amount || delta == e->amount) : delta == 0;
+}
+
+Check yen_relation(const Event *events, size_t n, const Series *balance, const Series *earned,
+                   const Series *spent) {
+    if (n < 4 || n > FRAME_LIMIT)
+        return (Check){UNRESOLVED, 0};
+    bool gain = false, purchase = false;
+    for (size_t i = 0; i < n; i++) {
+        const Event *e = &events[i];
+        if (i && e->action != EARN && e->action != SPEND && e->action != IDLE)
+            return (Check){UNRESOLVED, i + 1};
+        // The final event may falsify the fit but cannot supply missing training evidence.
+        if (i == n - 1 && (!gain || !purchase || e->action == IDLE))
+            return (Check){UNRESOLVED, 0};
+        int64_t delta = (int64_t)earned->value[i] - spent->value[i];
+        if (delta < INT32_MIN || delta > INT32_MAX)
+            return (Check){OUT_OF_RANGE, i + 1};
+        if (delta != balance->value[i] ||
+            (i && (!role_step(earned, i, e, EARN) || !role_step(spent, i, e, SPEND))))
+            return (Check){CONTRADICTED, i + 1};
+        if (i) {
+            gain |= e->action == EARN;
+            purchase |= e->action == SPEND;
+        }
+    }
+    return (Check){CONSISTENT, 0};
+}

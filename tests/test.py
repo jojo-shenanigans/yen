@@ -364,4 +364,39 @@ with tempfile.TemporaryDirectory() as directory:
         assert run(suggest)['next'] == expected
     run('write --session points --game Game.exe --expect 3 --value 5 --dry-run', 7)
 
-print(calls, 'checks including skill and discovery examples passed')
+
+def capture_trace(rows, events):
+    for i, (values, label) in enumerate(zip(rows, events, strict=True)):
+        Path(directory, f'frame{i}').write_bytes(struct.pack(f'<{len(values)}i', *values))
+        command = 'baseline' if not i else 'record --event '+label
+        run(command+f' --session proof --input frame{i}')
+
+
+rows = [(33, 0), (33, 10), (33, 25), (33, 25), (67, 25), (67, 30)]
+events = ['', 'spend --amount 10', 'spend --amount 15', 'idle', 'earn --amount 34', 'spend --amount 5']
+proof = 'relate --session proof --earned 1 --spent 2 --balance '
+balances = '33,23,8,8,42,37'
+with tempfile.TemporaryDirectory() as directory:
+    capture_trace(rows, events)
+    assert run(proof+balances) == dict(verdict='consistent', fit_frames=5, holdout=6,
+                                       uniqueness='untested')
+    assert run(proof+balances.replace('23','22'))['first_issue'] == 2
+    failed = run(proof+balances.replace('37','36'))
+    assert failed['verdict']=='contradicted' and failed['first_issue']==6
+    for invalid in ('33,23,8,8,42', '33,23,,8,42,37', '33.0,23,8,8,42,37',
+                    '0x21,23,8,8,42,37', '2147483648,23,8,8,42,37'):
+        run(proof+invalid, 2)
+    run(proof.replace('spent 2','spent 1')+balances, 2)
+    run(proof.replace('spent 2','spent 3')+balances, 13)
+    Path(directory, 'yen-proof.b2.yen').unlink()
+    run(proof+balances, 14)
+
+with tempfile.TemporaryDirectory() as directory:
+    capture_trace(rows[:-1], events[:-1])
+    assert run(proof+'33,23,8,8,42')['verdict']=='inconclusive'
+
+with tempfile.TemporaryDirectory() as directory:
+    capture_trace([(2147483647,-1)] + rows[1:], events)
+    assert run(proof+balances)['verdict']=='overflow'
+
+print(calls, 'checks including relationship examples passed')
