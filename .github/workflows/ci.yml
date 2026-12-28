@@ -78,9 +78,8 @@ jobs:
           WINEDEBUG: -all
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
-          server=$(command -v wineserver || dpkg-query -L wine64 | grep -E '/wineserver64$')
-          test -x "$server"
           wineboot -u
-          "$server" -p300
+          server=$(find /usr/lib -name 'wineserver*' -executable -print -quit)
+          if [[ -n "$server" ]]; then "$server" -p300; fi
           python3 tests/test.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
           python3 tests/live.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
