@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0 · Development preview
+
+- Reproduce duplicate counters beside a changing field and measure write ranges in the sandbox (JOJ-685).
+- Narrow existing i32 or u32 candidates with read-only `context` and refuse ambiguous matches (JOJ-686).
+- Recheck guarded writes and restores, and report uncertain transfers without retrying (JOJ-687).
+
+Guarded sessions use format v4 and require Yen 0.9.0 or later. Separate checks
+and writes cannot prevent a target from changing between calls.
+
 ## 0.8.0 · Development preview
 
 - Validate earned minus spent across aligned i32 observations and a separate held-out action (JOJ-682).
