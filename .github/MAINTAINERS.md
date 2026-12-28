@@ -24,18 +24,42 @@ public validation. Use the advanced workflow in this repository without enabling
 a second default configuration. Review the rules on main and v* after any plan
 or visibility change. Keep Actions pinned and all runners on Linux.
 
+## Rehearsing a release
+
+After a signed PR lands, wait for the validation and CodeQL push runs on that
+exact main commit. Dispatch the release workflow on main with **publish unchecked**.
+The default path checks main and CodeQL, runs the full Linux validation suite,
+then rebuilds both archives in a fresh Ubuntu job. It needs no tag, release
+environment, secret or write access. PR validation also exercises the rebuild.
+
+Only the SHA-256 digest of the tested manifest passes between jobs. The validation
+summary lists the archive hashes. No packages are uploaded to Actions. If the
+rebuild differs, check the runner image and compiler and distribution license
+files. Investigate before starting another run. Never replace the expected hash.
+
 ## Authorizing a prerelease
 
 1. Update src/version.h, skill compatibility and CHANGELOG.md through a signed
-   PR. Verify docs, native and wine for the merged main revision.
-2. Confirm release environment approval is restricted to the owner, administrator
-   bypass is disabled and the deployment policy allows only v* tags. Confirm the
-   repository variable YEN_RELEASES is absent outside an authorized release window.
-3. With explicit approval, create a signed annotated vX.Y.Z tag at the reviewed
-   main commit. Verify the tag locally and on GitHub. Set YEN_RELEASES to enabled
-   and manually dispatch release on that tag. Review the revision, rebuild and
-   checksums before approving the environment. Remove the variable afterward,
-   including on failure.
-4. Verify each downloaded ZIP with `gh attestation verify FILE --repo jojo-shenanigans/yen`
+   PR. Rehearse the merged revision. Confirm that the main ruleset requires CodeQL
+   and that v* updates and deletions are blocked even for administrators.
+2. Check the release environment. Only the owner should approve, administrator
+   bypass must be disabled and deployment must be limited to v* tags. For the
+   approved window, supply YEN_VARIABLES_READER only as a release environment
+   secret. Use a short-lived token scoped to yen with repository Variables read
+   and no write access. The live [variable endpoint](https://docs.github.com/en/rest/actions/variables#get-a-repository-variable)
+   needs this permission. Missing or revoked access blocks distribution.
+3. Only with explicit owner approval, sign an annotated vX.Y.Z tag at the
+   reviewed main SHA using the SSH key in .github/release/allowed_signers.
+   Verify the local tag and version before pushing. Verify the remote signature.
+   A key rotation requires a separate reviewed change before signing.
+4. Set the repository variable YEN_RELEASES to enabled. Manually dispatch release
+   on the protected tag with publish checked. Verify the revision and hashes
+   in validation before approving the release environment. The job verifies
+   the same tag object and current main again, rebuilds the archives and checks
+   live authorization before attesting and again before publishing.
+5. To revoke approval, remove YEN_RELEASES and cancel the run immediately.
+   Remove the variable and revoke the temporary reader after each window,
+   including failures. Check for existing attestations or a partial release
+   before retrying. Never move a published tag.
+6. Verify each ZIP with `gh attestation verify FILE --repo jojo-shenanigans/yen`
    and check the manifest with `sha256sum -c yen-X.Y.Z-checksums.txt`.
-   Never move a released tag. Correct defects in a new version.

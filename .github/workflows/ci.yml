@@ -5,10 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
-    inputs:
-      release:
-        type: boolean
-        default: false
+    outputs:
+      digest:
+        description: SHA-256 of the tested package manifest
+        value: ${{ jobs.wine.outputs.digest }}
 permissions:
   contents: read
 concurrency:
@@ -22,6 +22,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tests/docs.py
+      - run: python3 .github/release/test_guard.py
+      - run: shellcheck .github/release/*.sh
   native:
     needs: docs
     runs-on: ubuntu-latest
@@ -45,6 +47,8 @@ jobs:
           YEN_SCHEMA=1 ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
           bash tests/fuzz.sh
   wine:
+    outputs:
+      digest: ${{ steps.packages.outputs.digest }}
     needs: [docs, native]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -74,10 +78,24 @@ jobs:
           YEN_SCHEMA=1 build-env/bin/python tests/test.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
           YEN_TEST_READBACK="$PWD/build/failed-readback.exe" YEN_SCHEMA=1 build-env/bin/python tests/live.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
           bash tests/package.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.release && github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.event.repository.visibility == 'public' && github.repository == 'jojo-shenanigans/yen' && vars.YEN_RELEASES == 'enabled'
+      - name: Record tested checksums without uploading the packages
+        id: packages
+        run: |
+          manifest="dist/yen-$(python3 tests/version.py)-checksums.txt"
+          digest=$(sha256sum "$manifest" | cut -d' ' -f1)
+          EXPECTED_DIGEST="$digest" bash .github/release/verify.sh
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          cat "$manifest" >> "$GITHUB_STEP_SUMMARY"
+          echo "Manifest SHA-256: $digest" >> "$GITHUB_STEP_SUMMARY"
+  rehearsal:
+    needs: wine
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          name: yen-tested
-          path: dist/*
-          retention-days: 1
-          if-no-files-found: error
+          persist-credentials: false
+      - run: bash .github/release/rebuild.sh
+        env:
+          EXPECTED_DIGEST: ${{ needs.wine.outputs.digest }}
