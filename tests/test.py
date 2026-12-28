@@ -39,7 +39,7 @@ def run(args, status=0):
 with tempfile.TemporaryDirectory() as directory:
     subprocess.run([*launcher, sandbox], cwd=directory, check=True, timeout=45)
     assert Path(directory, 'initial.bin').read_bytes() == Path(directory, 'reset.bin').read_bytes()
-    assert run('version')['version'] == '0.2.0'
+    assert run('version')['version'] == '0.2.1'
     caps = run('capabilities')
     assert run('doctor')['cwd']
     for command in caps['commands']:

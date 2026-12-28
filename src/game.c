@@ -154,8 +154,7 @@ static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
             offset += size - (q.width - q.step);
         }
     }
-    DWORD code;
-    return GetExitCodeProcess(process, &code) && code == STILL_ACTIVE ? OK : UNAVAILABLE;
+    return OK;
 }
 
 static int narrow(HANDLE process, const Query *q, const State *old, Batch *batch, byte *buffer) {
@@ -168,9 +167,13 @@ static int narrow(HANDLE process, const Query *q, const State *old, Batch *batch
         if (loc.address + q->width > end || loc.allocation != batch->allocation) {
             MEMORY_BASIC_INFORMATION info;
             const void *address = (const void *)(uintptr_t)loc.address;
-            if (!VirtualQueryEx(process, address, &info, sizeof info) ||
-                !covers(&info, loc, q->width))
-                return STALE;
+            if (!VirtualQueryEx(process, address, &info, sizeof info))
+                return INCOMPLETE;
+            // A live game may release one allocation while unrelated candidates remain valid.
+            if (!covers(&info, loc, q->width)) {
+                batch->state->invalidated_candidates++;
+                continue;
+            }
             size_t size = info.RegionSize - (loc.address - (uintptr_t)info.BaseAddress);
             if (size > CHUNK)
                 size = CHUNK;
@@ -206,6 +209,9 @@ int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *
             e = old ? narrow(process, q, old, &batch, buffer)
                     : initial(process, *q, &batch, buffer);
         free(buffer);
+        DWORD code;
+        if (!GetExitCodeProcess(process, &code) || code != STILL_ACTIVE)
+            e = UNAVAILABLE;
     }
     if (process)
         CloseHandle(process);

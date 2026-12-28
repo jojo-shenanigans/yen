@@ -13,6 +13,12 @@ int main(int argc, char **argv) {
     memcpy(data + 304, "\xde\xad\xbe\xef", 4);
 #ifdef _WIN32
     if (argc == 2 && !strcmp(argv[1], "live")) {
+        volatile uint32_t *temporary =
+            VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!temporary)
+            return 1;
+        temporary[0] = 100;
+        temporary[1] = 176402833;
         printf("%lu 0x%llx\n", GetCurrentProcessId(), (unsigned long long)(uintptr_t)data);
         fflush(stdout);
         int damaged = 0;
@@ -21,6 +27,8 @@ int main(int argc, char **argv) {
             if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
                 break;
             if (!damaged && GetFileAttributesA("damage.fixture") != INVALID_FILE_ATTRIBUTES) {
+                if (!VirtualFree((void *)temporary, 4096, MEM_DECOMMIT))
+                    return 1;
                 *(volatile unsigned char *)(data + 256) = 75;
                 damaged = 1;
             }

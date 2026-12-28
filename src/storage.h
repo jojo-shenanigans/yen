@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     Header h;
     Candidates set;
+    size_t invalidated_candidates;
 } State;
 typedef struct {
     uint64_t address, allocation;

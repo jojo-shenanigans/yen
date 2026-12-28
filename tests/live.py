@@ -28,21 +28,32 @@ with tempfile.TemporaryDirectory() as directory:
         return data.get("result")
 
     child, source = start(directory)
-    game = ["--game", "yen-sandbox.exe", "--session", "health"]
+    target = ["--game", "yen-sandbox.exe", "--pid", source[3]]
+    game = [*target, "--session", "health"]
     first = check("scan --type i32 --value 100 --limit 0", game)
-    assert first["total_matches"] >= 2
+    assert first["total_matches"] >= 3
+    transient = [*target, "--session", "temporary"]
+    assert check("scan --type i32 --value 176402833", transient)["total_matches"] == 1
     check("write --expect 100 --value 90", game, 16)
     check("write --expect 100 --value 90 --offset 256", game, 2)
-    check("scan --type bytes --value AA", ["--game", "yen-sandbox.exe", "--session", "bad"], 2)
+    check("scan --type bytes --value AA", [*target, "--session", "bad"], 2)
     assert check("session show --session health", [])["source"] == "game"
     assert check("inspect", source)["birth"] != "0"
     assert check("read --type i32 --offset 260", source)["value"] == "100"
     assert check("scan --session live --type i32 --unknown --align 4 --limit 0", source)["total_matches"] == 128
     check("refine --session live --changed", [*source[:-1], "511"], 13)
     Path(directory, "damage.fixture").touch()
-    time.sleep(0.25)
+    deadline = time.monotonic() + 5
+    while check("read --type i32 --offset 256", source)["value"] != "75":
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
     narrowed = check("refine --decreased", game)
     assert narrowed["total_matches"] == 1 and narrowed["matches"][0]["value"] == "75"
+    assert narrowed["invalidated_candidates"] >= 1
+    check("write --expect 176402833 --value 1", transient, 13)
+    empty = check("refine --unchanged", transient)
+    assert empty["total_matches"] == 0 and empty["invalidated_candidates"] == 1
+    assert check("refine --unchanged", game)["invalidated_candidates"] == 0
     assert check("matches --session health", [])["matches"] == narrowed["matches"]
     check("write --expect 74 --value 90", game, 6)
     assert not check("write --expect 75 --value 90 --dry-run", game)["verified"]
@@ -62,6 +73,8 @@ with tempfile.TemporaryDirectory() as directory:
     check("inspect", source, 3)
     other, restarted = start(directory)
     check("refine --session live --changed", restarted, 13)
+    game = ["--game", "yen-sandbox.exe", "--pid", restarted[3], "--session", "health"]
+    check("refine --changed", game, 13)
     check("write --expect 75 --value 90", game, 13)
     Path(directory, "stop.fixture").touch()
     other.wait(timeout=90)

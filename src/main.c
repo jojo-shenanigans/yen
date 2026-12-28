@@ -168,7 +168,7 @@ static bool number(const Args *a, const char *key, uint64_t fallback, uint64_t m
 }
 static void capabilities(const Args *a, const char *dir) {
     printf(
-        "\"version\":\"0.2.0\",\"platform\":\"" PLATFORM "\",\"arch\":\"" ARCH
+        "\"version\":\"0.2.1\",\"platform\":\"" PLATFORM "\",\"arch\":\"" ARCH
         "\",\"formats\":[\"json\",\"text\"],\"sources\":[{\"kind\":\"dump\",\"available\":true,"
         "\"writable\":false,\"copy_edit\":true},{\"kind\":\"runtime\",\"available\":" LIVE
         ",\"writable\":" LIVE ",\"game_scan\":" LIVE ",\"conditional_game_edit\":" LIVE
@@ -525,6 +525,8 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
     e = yen_store(path, &w->next, refine);
     if (e || a->quiet)
         return e;
+    if (refine)
+        printf("\"invalidated_candidates\":%" PRIu64 ",", (uint64_t)w->next.invalidated_candidates);
     return game_page(w, &w->next);
 }
 
@@ -550,7 +552,7 @@ static int run(const Args *a, Work *w) {
             if (a->quiet)
                 return OK;
             if (equal(cmd, "help")) {
-                puts("yen 0.2.0 | use yen COMMAND --help for options");
+                puts("yen 0.2.1 | use yen COMMAND --help for options");
                 for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
                     printf("  %s%s\n",
                            includes(" list show delete ", commands[i].name) ? "session " : "",
@@ -581,9 +583,9 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "version")) {
         if (!a->quiet && !a->json)
-            printf("yen 0.2.0");
+            printf("yen 0.2.1");
         else if (!a->quiet)
-            printf("\"version\":\"0.2.0\"");
+            printf("\"version\":\"0.2.1\"");
         return OK;
     }
     if (includes(" doctor capabilities ", cmd)) {

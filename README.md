@@ -1,4 +1,4 @@
-# yen 0.2.0
+# yen 0.2.1
 
 A portable C17 CLI for inspecting authorized game data and debugging offline applications. Development preview, private. No installation, network service, game adapter or runtime interpreter required. On Windows, Wine and CrossOver you can search a running offline game by executable name and refine the results without knowing an address. A unique numeric match supports conditional edits and restoration. File edits always create new copies.
 
