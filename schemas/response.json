@@ -15,6 +15,8 @@
         "inspect",
         "baseline",
         "forget",
+        "record",
+        "groups",
         "scan",
         "matches",
         "refine",
@@ -40,6 +42,13 @@
     "result": {
       "type": "object",
       "properties": {
+        "coverage":{"enum":["missing","partial","complete"]},
+        "retained":{"type":"integer","minimum":0,"maximum":65536},
+        "excluded":{"type":["integer","null"],"minimum":0},
+        "removed":{"type":"integer","minimum":0,"maximum":8},
+        "frame":{"type":"integer","minimum":2,"maximum":8},
+        "groups":{"type":"object","additionalProperties":false,"required":["stable","increasing","decreasing","inverse","synchronized","mixed"],"properties":{"stable":{"type":"integer","minimum":0,"maximum":65536},"increasing":{"type":"integer","minimum":0,"maximum":65536},"decreasing":{"type":"integer","minimum":0,"maximum":65536},"inverse":{"type":"integer","minimum":0,"maximum":65536},"synchronized":{"type":"integer","minimum":0,"maximum":65536},"mixed":{"type":"integer","minimum":0,"maximum":65536}}},
+        "events":{"type":"array","maxItems":7,"items":{"type":"object","additionalProperties":false,"required":["reported","up","down","support","inverse","contradictions"],"properties":{"reported":{"enum":["earn","spend","idle","unknown"]},"amount":{"type":"integer","minimum":1,"maximum":4294967295},"up":{"type":"integer","minimum":0,"maximum":65536},"down":{"type":"integer","minimum":0,"maximum":65536},"support":{"type":"integer","minimum":0,"maximum":65536},"inverse":{"type":"integer","minimum":0,"maximum":65536},"contradictions":{"type":"integer","minimum":0,"maximum":65536}}}},
         "pid": {"type":"integer","minimum":1,"maximum":4294967295},
         "addressing": {"const":"absolute"},
         "value": {"type":"string"},
@@ -156,6 +165,8 @@
       "allOf": [
         {"if":{"properties":{"command":{"const":"baseline"}}},"then":{"properties":{"result":{"required":["coverage","retained","excluded"]}}}},
         {"if":{"properties":{"command":{"const":"forget"}}},"then":{"properties":{"result":{"required":["removed"]}}}},
+        {"if":{"properties":{"command":{"const":"record"}}},"then":{"properties":{"result":{"required":["frame","retained","expired"]}}}},
+        {"if":{"properties":{"command":{"const":"groups"}}},"then":{"properties":{"result":{"required":["coverage","retained","excluded","expired","groups","events"]}}}},
         {"if":{"properties":{"command":{"enum":["help"]}}},"then":{"properties":{"result":{"required":["usage"]}}}},
         {"if":{"properties":{"command":{"enum":["version"]}}},"then":{"properties":{"result":{"required":["version"]}}}},
         {

@@ -83,3 +83,9 @@ limited to 16 MiB. The default --candidates ceiling is 65,536 aligned i32
 locations in ascending order and can be lowered. A named game stops at that
 ceiling and conservatively reports partial coverage. The cooperative --timeout
 defaults to 5,000 ms (1–60,000). Blocking I/O can overrun it.
+
+Behavioral records bind the baseline to each later frame by name, slot, creation
+time, source identity and layout. Game locations must remain a subset with matching
+allocation bases. Groups walks at most eight ordered lists of 65,536 locations
+using one cursor per list. A gap in the stored sequence fails the comparison.
+Equal-length files still require independent provenance checks.

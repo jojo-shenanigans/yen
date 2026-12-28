@@ -35,5 +35,18 @@ int main(void) {
     assert(!yen_diff(&q, true, &first, &second, NULL, NULL));
     right = left;
     assert(yen_diff(&q, true, &first, &second, NULL, NULL));
+    int32_t low = INT32_MIN, high = INT32_MAX;
+    first.values = (byte *)&low;
+    second.values = (byte *)&high;
+    const Candidates *frames[] = {&first, &second};
+    Behavior result = {0};
+    result.events[1].action = EARN;
+    result.events[1].amount = UINT32_MAX;
+    assert(!yen_group(frames, FRAME_LIMIT + 1, true, &result));
+    right.allocation = 2048;
+    assert(!yen_group(frames, 2, true, &result));
+    right = left;
+    assert(yen_group(frames, 2, true, &result));
+    assert(result.counts[SYNCHRONIZED] == 1 && result.events[1].support == 1);
     return 0;
 }

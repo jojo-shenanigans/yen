@@ -281,3 +281,78 @@ bool yen_diff(const Query *q, bool game, const Candidates *before, const Candida
     }
     return j == after->count;
 }
+
+// Align survivors by location. A disappeared allocation never contributes a zero delta.
+bool yen_group(const Candidates *const *frames, size_t n, bool game, Behavior *result) {
+    if (n < 2 || n > FRAME_LIMIT)
+        return false;
+    size_t cursor[FRAME_LIMIT] = {0};
+    const Candidates *last = frames[n - 1];
+    for (size_t i = 0; i < last->count; i++) {
+        bool up = false, down = false, sync = true, inverse = true;
+        int32_t previous = 0;
+        for (size_t j = 0; j < n; j++) {
+            const Candidates *s = frames[j];
+            size_t k = i;
+            if (game) {
+                const Location *loc = (const Location *)s->bits;
+                Location target = ((const Location *)last->bits)[i];
+                k = cursor[j];
+                while (k < s->count && loc[k].address < target.address)
+                    k++;
+                if (k == s->count || loc[k].address != target.address ||
+                    loc[k].allocation != target.allocation)
+                    return false;
+                cursor[j] = k + 1;
+            }
+            if (k >= s->count)
+                return false;
+            int32_t current;
+            memcpy(&current, s->values + 4 * k, 4);
+            int64_t delta = (int64_t)current - previous;
+            previous = current;
+            if (!j)
+                continue;
+            Event *e = &result->events[j];
+            if (delta > 0) {
+                e->up++;
+                up = true;
+            }
+            if (delta < 0) {
+                e->down++;
+                down = true;
+            }
+            if (e->action == UNKNOWN) {
+                if (delta)
+                    sync = inverse = false;
+                continue;
+            }
+            if (e->action == IDLE) {
+                if (delta) {
+                    e->contradictions++;
+                    sync = inverse = false;
+                } else
+                    e->support++;
+                continue;
+            }
+            bool size_ok = delta && (!e->amount || llabs(delta) == e->amount);
+            bool aligned = size_ok && ((delta > 0) == (e->action == EARN));
+            sync = sync && aligned;
+            inverse = inverse && (size_ok && !aligned);
+            if (aligned)
+                e->support++;
+            else if (size_ok)
+                e->inverse++;
+            else
+                e->contradictions++;
+        }
+        enum behavior kind = !up && !down ? STABLE
+                             : sync       ? SYNCHRONIZED
+                             : inverse    ? INVERSE
+                             : up && down ? MIXED
+                             : up         ? INCREASING
+                                          : DECREASING;
+        result->counts[kind]++;
+    }
+    return true;
+}

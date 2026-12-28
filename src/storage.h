@@ -56,7 +56,7 @@ int yen_game_edit(const char *, uint64_t, const State *, const byte *, const byt
 int yen_load(const char *, Source *, size_t);
 int yen_save(const char *, Source *);
 int yen_live(Source *, const Identity *);
-enum { CHECKPOINT_SLOTS = 8, CHECKPOINT_BYTES = 8388608, CHECKPOINT_COUNT = 65536 };
+enum { CHECKPOINT_SLOTS = FRAME_LIMIT, CHECKPOINT_BYTES = 8388608, CHECKPOINT_COUNT = 65536 };
 typedef struct {
     uint64_t format, slot;
     char session[48 + 1], event[48 + 1], reserved[6];

@@ -79,6 +79,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert time.monotonic() < deadline
         time.sleep(0.05)
     narrowed = check("refine --decreased", game)
+    check("record --session range --event spend --amount 25", source)
+    check("record --session bounded --event unknown", target)
+    assert check("groups --session range", [])["groups"]["synchronized"] >= 1
+    assert check("groups --session bounded", [])["coverage"] == "partial"
+    check("write --session bounded --expect 75 --value 90 --dry-run", target, 7)
     assert narrowed["total_matches"] == 1 and narrowed["matches"][0]["value"] == "75"
     invalidated = narrowed["invalidated_candidates"]
     assert invalidated >= 1
@@ -217,6 +222,8 @@ with tempfile.TemporaryDirectory() as directory:
     check("refine --session live --changed", restarted, 13)
     game = ["--game", "yen-sandbox.exe", "--pid", restarted[3], "--session", "health"]
     check("session health", game, 13)
+    check("record --session bounded --event idle", game[:4], 13)
+    check("record --session range --event idle", restarted, 13)
     check("session fork --slot 2 --as restarted", game, 13)
     assert not Path(directory, "yen-restarted.yen").exists()
     check("watch", game, 13)

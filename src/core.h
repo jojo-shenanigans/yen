@@ -49,4 +49,17 @@ bool yen_compare(const Query *, const byte *, const byte *);
 bool yen_scan(const Query *, Buffer, const Candidates *, Candidates *, Visitor, void *);
 bool yen_diff(const Query *, bool, const Candidates *, const Candidates *, Visitor, void *);
 bool yen_selected(const Candidates *, size_t);
+enum { FRAME_LIMIT = 8 };
+enum action { REPORT_START, EARN, SPEND, IDLE, UNKNOWN };
+enum behavior { STABLE, INCREASING, DECREASING, INVERSE, SYNCHRONIZED, MIXED, BEHAVIOR_COUNT };
+typedef struct {
+    enum action action;
+    uint32_t amount;
+    size_t up, down, support, inverse, contradictions;
+} Event;
+typedef struct {
+    size_t counts[BEHAVIOR_COUNT];
+    Event events[FRAME_LIMIT];
+} Behavior;
+bool yen_group(const Candidates *const *, size_t, bool, Behavior *);
 #endif

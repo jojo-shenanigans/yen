@@ -47,6 +47,8 @@ static const Command commands[] = {
      " game pid source input original output offset expect dry-run verify-for interval " TYPE},
     {"snapshot", INPUT " output "},
     {"baseline", SESSION_OPTS " game " INPUT " candidates timeout "},
+    {"record", SESSION_OPTS " game " INPUT " event amount timeout "},
+    {"groups", SESSION_OPTS " timeout "},
     {"forget", SESSION_OPTS},
     {"scan", " game " INPUT TYPE RANGE FILTER SESSION_OPTS},
     {"aob", INPUT RANGE " pattern max-pattern "},
@@ -620,6 +622,148 @@ static int baseline(const Args *a, Work *w, const char *dir, const char *name) {
         coverage(s, &cp);
     return e;
 }
+static const char *const actions[] = {"baseline", "earn", "spend", "idle", "unknown"};
+static bool parse_event(const char *label, Event *event) {
+    for (int i = EARN; i <= UNKNOWN; i++) {
+        size_t len = strlen(actions[i]);
+        if (strncmp(label, actions[i], len))
+            continue;
+        event->action = (enum action)i;
+        if (!label[len])
+            return true;
+        uint64_t amount;
+        if (label[len] != '_' || i == IDLE || !yen_number(label + len + 1, &amount) || !amount ||
+            amount > UINT32_MAX)
+            return false;
+        event->amount = (uint32_t)amount;
+        return true;
+    }
+    return false;
+}
+typedef struct {
+    State frames[FRAME_LIMIT];
+    Checkpoint base;
+    Behavior behavior;
+    size_t count;
+} Trace;
+
+static int read_trace(Trace *trace, const char *dir, const char *name, Work *w) {
+    for (size_t i = 0; i < FRAME_LIMIT; i++) {
+        char path[1050];
+        behavior_path(path, dir, name, i + 1);
+        State *s = &trace->frames[i];
+        Checkpoint cp;
+        int e = load_frame(path, name, i + 1, s, &cp);
+        if (e == UNAVAILABLE)
+            continue;
+        if (e)
+            return e;
+        if (trace->count != i)
+            return INCOMPLETE;
+        if (expired(w))
+            return TIMEOUT;
+        trace->count++;
+        if (!i) {
+            trace->base = cp;
+            continue;
+        }
+        if (!parse_event(cp.event, &trace->behavior.events[i]))
+            return CORRUPT;
+        const State *prev = &trace->frames[i - 1];
+        const Header *x = &prev->h, *y = &s->h;
+        if (x->version != y->version || x->created != y->created || x->id.pid != y->id.pid ||
+            x->id.birth != y->id.birth || x->id.base != y->id.base || x->id.length != y->id.length)
+            return STALE;
+        if (x->version == 1) {
+            if (x->size != y->size || x->end != y->end)
+                return STALE;
+        } else {
+            Query q = {
+                .type = yen_types + 4, .width = 4, .step = 4, .end = x->count, .op = CHANGED};
+            if (!yen_diff(&q, true, &prev->set, &s->set, NULL, NULL))
+                return STALE;
+        }
+    }
+    return OK;
+}
+static int record(const Args *a, Work *w, const char *dir, const char *name, const Trace *trace) {
+    const char *event = get(a, "event");
+    size_t amount;
+    if (!event || !includes(" earn spend idle unknown ", event) ||
+        !number(a, "amount", 0, UINT32_MAX, &amount) ||
+        (get(a, "amount") && (!amount || equal(event, "idle"))))
+        return ARGS;
+    if (!trace->count)
+        return SESSION;
+    if (trace->count == FRAME_LIMIT)
+        return LIMIT;
+    const State *last = &trace->frames[trace->count - 1];
+    int e = capture(a, w, last, 0);
+    if (e)
+        return e;
+    Checkpoint cp = {.slot = trace->count + 1};
+    strcpy(cp.session, name);
+    if (amount)
+        snprintf(cp.event, sizeof cp.event, "%s_%zu", event, amount);
+    else
+        strcpy(cp.event, event);
+    char path[1050];
+    behavior_path(path, dir, name, trace->count + 1);
+    if (expired(w))
+        return TIMEOUT;
+    e = yen_checkpoint(path, &w->next, &cp);
+    if (!e && !a->quiet)
+        printf("\"frame\":%zu,\"retained\":%zu,\"expired\":%zu", trace->count + 1,
+               w->next.set.count, w->next.invalidated_candidates);
+    return e;
+}
+static int summarize(const Args *a, Trace *trace, Work *w) {
+    size_t n = trace->count;
+    const Candidates *frames[FRAME_LIMIT];
+    for (size_t i = 0; i < n; i++)
+        frames[i] = &trace->frames[i].set;
+    Behavior *b = &trace->behavior;
+    if (n >= 2 && !yen_group(frames, n, trace->frames[0].h.version >= 2, b))
+        return STALE;
+    if (expired(w))
+        return TIMEOUT;
+    if (a->quiet)
+        return OK;
+    if (n)
+        coverage(&trace->frames[0], &trace->base);
+    else
+        printf("\"coverage\":\"missing\",\"retained\":0,\"excluded\":null");
+    printf(",\"expired\":%zu,\"groups\":{", n ? frames[0]->count - frames[n - 1]->count : 0);
+    const char *const labels[] = {"stable",  "increasing",   "decreasing",
+                                  "inverse", "synchronized", "mixed"};
+    for (size_t i = 0; i < BEHAVIOR_COUNT; i++)
+        printf("%s\"%s\":%zu", i ? "," : "", labels[i], b->counts[i]);
+    printf("},\"events\":[");
+    for (size_t i = 1; i < n; i++) {
+        const Event *ev = &b->events[i];
+        printf("%s{\"reported\":\"%s\"", i == 1 ? "" : ",", actions[ev->action]);
+        if (ev->amount)
+            printf(",\"amount\":%" PRIu32, ev->amount);
+        printf(",\"up\":%zu,\"down\":%zu,\"support\":%zu,\"inverse\":%zu,\"contradictions\":%zu}",
+               ev->up, ev->down, ev->support, ev->inverse, ev->contradictions);
+    }
+    printf("]");
+    return OK;
+}
+static int behavior_command(const Args *a, Work *w, const char *dir, const char *name) {
+    if (!number(a, "timeout", 5000, 60000, &w->timeout) || !w->timeout)
+        return ARGS;
+    Trace trace = {0};
+    int e = read_trace(&trace, dir, name, w);
+    if (!e)
+        e = equal(a->cmd->name, "record") ? record(a, w, dir, name, &trace)
+                                          : summarize(a, &trace, w);
+    for (size_t i = 0; i < FRAME_LIMIT; i++) {
+        free(trace.frames[i].set.bits);
+        free(trace.frames[i].set.values);
+    }
+    return e;
+}
 static int forget(const Args *a, const char *dir, const char *name) {
     size_t removed = 0;
     for (size_t i = CHECKPOINT_SLOTS; i; i--) {
@@ -928,9 +1072,11 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "list"))
         return yen_list(dir, a->quiet);
-    if (includes(" baseline forget ", cmd)) {
+    if (includes(" baseline forget record groups ", cmd)) {
         if (!name || !yen_name(name))
             return ARGS;
+        if (includes(" record groups ", cmd))
+            return behavior_command(a, w, dir, name);
         return equal(cmd, "forget") ? forget(a, dir, name) : baseline(a, w, dir, name);
     }
     const char *branch = get(a, "as");

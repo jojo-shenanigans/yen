@@ -72,3 +72,10 @@ Use --input or a verified runtime range instead for a known snapshot. Keep runni
 the normal typed search independently. Without a source, baseline reports coverage.
 Missing or partial evidence cannot rule out a source. Keep the directory private.
 Run `yen forget --session points --json` to remove behavioral frames only.
+
+After a reported action run `yen record --session points --game Game.exe --event spend --amount 10 --json`.
+Choose earn, spend, idle or unknown. Omit uncertain amounts. Positive whole amounts
+up to 4294967295 are optional except for idle, which rejects them. After a gap use
+unknown for the next successful sample. Keep the same instance or matching file
+layout. Stop after seven events. Use `yen groups --session points --json` for
+counts and event evidence. Never use a group to authorize a write.

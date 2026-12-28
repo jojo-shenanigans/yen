@@ -273,7 +273,7 @@ with tempfile.TemporaryDirectory() as directory:
             run(line[4:-7])
     assert Path(directory, 'restored.bin').read_bytes() == Path(directory, 'damaged.bin').read_bytes()
     assert run('scan --input initial.bin --type u8 --value 255 --end 16')['total_matches']==0
-    print(calls, 'checks including skill examples passed')
+
 
 with tempfile.TemporaryDirectory() as directory:
     reports = list(replay(directory))
@@ -301,3 +301,37 @@ with tempfile.TemporaryDirectory() as directory:
     with Path(directory, 'oversized').open('xb') as f:
         f.truncate((16 << 20)+1)
     run(baseline+' --input oversized', 12)
+    groups = 'groups --session points'
+    record = 'record --session points --event '
+    assert run(groups)['coverage'] == 'missing'
+    run(record+'idle --input turn1.bin', 7)
+    run(baseline+' --input turn0.bin')
+    assert not run(groups)['events']
+    for label in ('gain', 'idle --amount 5', 'earn --amount 0', 'spend --amount 4294967296'):
+        run(record+label+' --input turn1.bin', 2)
+    run(record+'spend --input missing', 3)
+    run(record+'spend --input oversized', 12)
+    assert not run(groups)['events']
+    for i, (event, amount, _) in enumerate(reports[1:], 1):
+        flags = f' --amount {amount}' if amount else ''
+        assert run(record+event+flags+f' --input turn{i}.bin')['frame'] == i+1
+        summary = run(groups)
+        assert 'matches' not in summary and sum(summary['groups'].values()) == 128
+        assert summary['events'][-1]['reported'] == event
+        if i == 2:
+            assert summary['groups']['synchronized'] == 4
+            assert summary['groups']['inverse'] == 1
+        if i == 3:
+            assert summary['events'][-1]['contradictions'] == 1
+    assert summary['groups'] == dict(stable=122, increasing=2, decreasing=1,
+                                     inverse=0, synchronized=2, mixed=1), summary
+    run(record+'unknown --input turn4.bin')
+    run(record+'earn --input turn4.bin')
+    run(record+'idle --input turn4.bin')
+    run(record+'idle --input turn4.bin', 12)
+    lost = Path(directory, 'yen-points.b3.yen')
+    lost.unlink()
+    run(groups, 14)
+    assert run('forget --session points')['removed'] == 7
+
+print(calls, 'checks including skill and discovery examples passed')

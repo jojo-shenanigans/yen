@@ -78,3 +78,16 @@ Baseline reports retained aligned little-endian i32 candidates, coverage
 (complete, partial or missing) and excluded candidates (null when unknown).
 Complete applies only to the selected source and representation. No candidate
 bytes or addresses appear in this response. Forget returns the removed count.
+
+Record appends one frame after a successful read and reports surviving and expired
+counts. Groups compares only locations present across the whole trace. The first
+frame is the baseline. With no transitions all group counts are zero. The reported
+action and optional amount belong to the user. Up and down count sampled changes.
+Support counts deltas consistent with a displayed balance, inverse counts opposite
+deltas of the requested size, and contradictions count the remainder. Idle expects
+zero. Unknown reports are unscored. Missing reads append nothing.
+
+Stable means unchanged throughout. Synchronized and inverse require matching every
+known event in the corresponding direction and no unexplained changes. Remaining
+traces are increasing, decreasing or mixed by the signs of their nonzero deltas.
+Counts preserve ties. No group identifies an editable location.

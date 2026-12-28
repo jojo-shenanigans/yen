@@ -22,7 +22,7 @@ def replay(directory, seed=None, *, collection=False, unavailable=False, validat
         # A refreshed copy loses its earlier match. Another tracks the entire trace.
         fields = [display, display, display + int(turn == 3), 33, 33 - (spent - 7)]
         if not unavailable:
-            fields += [earned, 0 if collection else spent, *purchases]
+            fields += [earned, 0, *purchases] if collection else [earned, spent]
         words = [0] * 128
         for index, value in zip(indices, fields):
             words[index] = value
