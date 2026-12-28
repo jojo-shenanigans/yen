@@ -1,8 +1,6 @@
 """Offline native replay. Optional token counts use a pinned local vocabulary."""
 import argparse
 import json
-import os
-import resource
 import subprocess
 import sys
 import tempfile
@@ -12,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from version import version as VERSION
+from matrix import measure, tokenizer
 
 SCAN = 'scan --input initial.bin --type i32 --value 100 --session hp'
 REFINE = 'refine --input damaged.bin --session hp --decreased'
@@ -21,6 +20,36 @@ CASES = {
     'zero': ('stop', 0),
     'stale': ('stop', 'STALE_SOURCE'),
 }
+
+
+EXTRA = {'resumed': ('confirm', '75'), 'derived': ('consistent', 67, 25),
+         'synchronized': ('inconclusive', 2)}
+
+
+def extended(case, directory, call):
+    if case == 'resumed':
+        call(SCAN + ' --limit 0')
+        call(REFINE)
+        saved = call('session history --session hp')['result']['saved_value']
+        current = call('session health --session hp --input damaged.bin')['result']['current_value']
+        assert current == saved
+        return 'confirm', current
+    from balance import replay as trace
+    events = trace(directory, 11, validate=True, initial_spent=0, mirror=case == 'synchronized')
+    balances = []
+    for i, (event, amount, display) in enumerate(events):
+        balances.append(str(display))
+        action = 'record --event ' + event if i else 'baseline'
+        if amount:
+            action += f' --amount {amount}'
+        call(action + f' --input turn{i}.bin --session points')
+    result = call('discover --session points --balance ' + ','.join(balances))['result']
+    assert result['persistence'] == 'unknown' and not result['truncated']
+    if result['uniqueness'] == 'tied':
+        return 'inconclusive', result['survivors']
+    pair, = result['explanations']
+    assert result['coverage'] == 'complete' and pair['validation_balance'] == 37
+    return 'consistent', pair['earned'], pair['spent']
 
 
 def compatible(doc, version, live=False):
@@ -66,17 +95,15 @@ def replay(exe, sandbox, case, mode, baseline):
     def call(command, status=0):
         nonlocal peak
         args = [*command.split(), '--json']
-        with tempfile.TemporaryFile() as out, subprocess.Popen(
-                [exe, *args], cwd=directory, stdout=out) as proc:
-            _, code, usage = os.wait4(proc.pid, 0)
-            proc.returncode = os.waitstatus_to_exitcode(code)
-            peak = max(peak, usage.ru_maxrss)
-            assert proc.returncode == status, command
-            out.seek(0)
-            response = out.read().decode('utf-8')
+        assert args[0] in ('doctor', 'version', 'capabilities', 'inspect', 'scan', 'refine',
+                           'matches', 'record', 'baseline', 'discover', 'session')
+        proc, _, rss = measure([exe, *args], directory)
+        peak = max(peak, rss)
+        assert proc.returncode == status, command
+        response = proc.stdout.decode('utf-8')
         doc = json.loads(response)
         assert doc['ok'] is (status == 0) and doc['schema_version'] == 1
-        assert doc['command'] == args[0]
+        assert doc['command'] == (args[1] if args[0] == 'session' else args[0])
         if command == 'doctor':
             # Replace the variable private prefix before counting the legacy transcript.
             doc['result']['cwd'] = '/fixture'
@@ -94,22 +121,27 @@ def replay(exe, sandbox, case, mode, baseline):
                     assert call(command)['result']['version'] == '0.3.1'
             else:
                 assert compatible(call('doctor --no-path'), VERSION)
-            assert call('inspect --input initial.bin')['result']['size'] == 512
-        scan = SCAN.replace('100', '999') if case == 'zero' else SCAN
-        doc = call(scan if mode == 'example' else scan + ' --limit 0')
-        if case in ('unique', 'stale'):
-            assert decision(doc) == CASES['ambiguous']
-            if case == 'stale':
-                doc = call(REFINE.replace('damaged.bin', 'short.bin'), 13)
-            else:
-                doc = call(REFINE)
-                if mode == 'example':
-                    assert decision(doc) == CASES[case]
-                    call('matches --session hp')
-        outcome = decision(doc)
-        assert outcome == CASES[case]
+            if case not in EXTRA:
+                assert call('inspect --input initial.bin')['result']['size'] == 512
+        if case in EXTRA:
+            outcome = extended(case, directory, call)
+            assert outcome == EXTRA[case]
+        else:
+            scan = SCAN.replace('100', '999') if case == 'zero' else SCAN
+            doc = call(scan if mode == 'example' else scan + ' --limit 0')
+            if case in ('unique', 'stale'):
+                assert decision(doc) == CASES['ambiguous']
+                if case == 'stale':
+                    doc = call(REFINE.replace('damaged.bin', 'short.bin'), 13)
+                else:
+                    doc = call(REFINE)
+                    if mode == 'example':
+                        assert decision(doc) == CASES[case]
+                        call('matches --session hp')
+            outcome = decision(doc)
+            assert outcome == CASES[case]
         elapsed = time.monotonic() - start
-    return calls, outcome, round(elapsed * 1000, 2), peak if sys.platform == 'darwin' else peak * 1024
+    return calls, outcome, round(elapsed * 1000, 2), peak
 
 
 def main():
@@ -127,14 +159,12 @@ def main():
     if not args.skill:
         args.skill = ROOT / 'skills/yen'
     if args.tokens:
-        import tiktoken
-        assert tiktoken.__version__ == '0.12.0'
+        encoding = tokenizer()
         model = 'gpt-4.1-2025-04-14'
-        encoding = tiktoken.encoding_for_model(model)
-        assert encoding.name == 'o200k_base'
+    cases = CASES if args.baseline else {**CASES, **EXTRA}
     instructions = (args.skill / 'SKILL.md').read_text()
     for mode in ('example', 'warm', 'cold'):
-        for case in (['unique'] if mode == 'example' else CASES):
+        for case in (['unique'] if mode == 'example' else cases):
             calls, outcome, ms, rss = replay(
                 args.exe.resolve(), args.sandbox.resolve(), case, mode, args.baseline)
             sizes = [len(response.encode()) for _, response in calls]
@@ -145,13 +175,22 @@ def main():
                 skill.append((args.skill / 'references/errors.md').read_text())
             parts = dict(skill=skill, arguments=[a for a, _ in calls],
                          responses=[r for _, r in calls])
-            row = dict(case=case, mode=mode, baseline=args.baseline, decision=outcome, calls=len(calls),
-                       retries=0, user_turns=1, elapsed_ms=ms, peak_bytes=rss,
+            row = dict(matrix=1, case=case, mode=mode, baseline=args.baseline, decision=outcome, calls=len(calls),
+                       retries=0, user_turns=6 if case in ("derived", "synchronized") else 1, elapsed_ms=ms, peak_bytes=rss,
                        bytes={k: sum(len(x.encode()) for x in v) for k, v in parts.items()})
             if args.tokens:
                 row.update(model=model, tokenizer=encoding.name, wrapper='yen-cli-v1')
                 row['tokens'] = {k: sum(len(encoding.encode_ordinary(x)) for x in v)
                                  for k, v in parts.items()}
+            if not args.baseline:
+                count = dict(unique=2, stale=2, ambiguous=1, zero=1, resumed=4,
+                             derived=7, synchronized=7)[case]
+                overhead = {'example': 1, 'warm': 0, 'cold': 2 if case in CASES else 1}
+                assert len(calls) == count + overhead[mode]
+                budget = 4000 if case in CASES else 5000
+                assert sum(row['bytes'].values()) <= (budget if mode == 'cold' else 1800)
+                if args.tokens and mode == 'cold' and case in CASES:
+                    assert sum(row['tokens'].values()) <= 950
             print(json.dumps(row))
 
 

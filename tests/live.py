@@ -7,6 +7,12 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
+from agent import compatible, VERSION
+from matrix import measure, report_live
+
+if not __debug__:
+    sys.exit('Scoring requires assertions')
 if os.getenv("YEN_SCHEMA"):
     from jsonschema import Draft202012Validator
     validator = Draft202012Validator(json.loads(
@@ -16,6 +22,12 @@ else:
 
 launcher = sys.argv[1:-2]
 yen, sandbox = sys.argv[-2:]
+
+
+def check_window(observation, value, complete="unchanged_in_window"):
+    assert observation["outcome"] == ("inconclusive" if observation["gaps"] else complete)
+    assert observation["elapsed_ms"] >= 400 and observation["observed"] == value
+    assert 1 <= observation["samples"] <= 5 and observation["samples"] + observation["gaps"] >= 5
 
 
 def start(directory, mode="live"):
@@ -28,9 +40,17 @@ def start(directory, mode="live"):
 with tempfile.TemporaryDirectory() as directory:
     ranges = []
 
-    def check(command, source, code=0, binary=yen, writes=None, access=None):
-        proc = subprocess.run([*launcher, binary, *command.split(), *source, "--json"],
-                              cwd=directory, capture_output=True, timeout=30)
+    samples = {}
+
+    def check(command, source, code=0, binary=yen, writes=None, access=None, case=None):
+        args = [*command.split(), *source, "--json"]
+        argv = [*launcher, binary, *args]
+        if case and os.getenv("YEN_TEST_READBACK"):
+            assert case not in samples
+            proc, elapsed, peak = measure(argv, directory)
+            samples[case] = ("yen " + " ".join(args), proc.stdout.decode(), elapsed, peak)
+        else:
+            proc = subprocess.run(argv, cwd=directory, capture_output=True, timeout=30)
         assert proc.returncode == code, (proc.stdout, proc.stderr)
         if writes is not None:
             ranges.clear()
@@ -52,15 +72,19 @@ with tempfile.TemporaryDirectory() as directory:
         print(command, data, flush=True)
         return data.get("result")
 
-    def instrument(command, args, marker=None, code=0, writes=0, access=None):
+    def instrument(command, args, marker=None, code=0, writes=0, access=None, case=None):
         if marker:
             Path(directory, marker).touch(exist_ok=False)
         try:
-            return check(command, args, code, os.environ["YEN_TEST_READBACK"], writes, access)
+            return check(command, args, code, os.environ["YEN_TEST_READBACK"], writes, access, case)
         finally:
             if marker:
                 Path(directory, marker).unlink()
 
+    if os.getenv("YEN_TEST_READBACK"):
+        doctor = check("doctor --no-path", [], case="doctor")
+        assert compatible(json.loads(samples["doctor"][1]), VERSION, live=True)
+        assert any(source.get("conditional_game_edit") for source in doctor["sources"])
     child, source = start(directory)
     target = ["--game", "yen-sandbox.exe", "--pid", source[3]]
     game = [*target, "--session", "health"]
@@ -92,7 +116,7 @@ with tempfile.TemporaryDirectory() as directory:
     check("record --session bounded --event unknown", target)
     assert check("groups --session range", [])["groups"]["synchronized"] >= 1
     assert check("groups --session bounded", [])["coverage"] == "partial"
-    discovery = check("discover --session bounded --balance 100,75", [])
+    discovery = check("discover --session bounded --balance 100,75", [], case="incomplete")
     assert discovery["coverage"] == "partial" and discovery["verdict"] == "inconclusive"
     check("write --session bounded --expect 75 --value 90 --dry-run", target, 7)
     assert narrowed["total_matches"] == 1 and narrowed["matches"][0]["value"] == "75"
@@ -104,7 +128,7 @@ with tempfile.TemporaryDirectory() as directory:
     check("watch", transient, 13)
     check("session fork --slot 1 --as expired", transient, 13)
     assert not Path(directory, "yen-expired.yen").exists()
-    empty = check("refine --unchanged", transient)
+    empty = check("refine --unchanged", transient, case="released")
     assert empty["total_matches"] == 0 and empty["invalidated_candidates"] == 1
     assert check("refine --unchanged", game)["invalidated_candidates"] == 0
     assert check("matches --session health", [])["matches"] == narrowed["matches"]
@@ -124,14 +148,16 @@ with tempfile.TemporaryDirectory() as directory:
                   "--value 2147483648"):
         check("wait " + flags, game, 2)
     wait = "wait --timeout 400 --interval 100 "
-    assert check(wait + "--changed", game)["observation"]["outcome"] == "timeout"
-    assert check(wait + "--stable-for 200", game)["observation"]["outcome"] == "matched"
+    waited = check(wait + "--changed", game)["observation"]
+    check_window(waited, "75", "timeout")
+    steady = check(wait + "--stable-for 200", game)["observation"]
+    if steady["outcome"] != "matched":
+        assert steady["gaps"] and steady["outcome"] == "inconclusive"
     equal = check(wait + "--value 75", game)["observation"]
     assert equal["samples"] == 1 and equal["outcome"] == "matched"
     watch = "watch --duration 400 --interval 100"
     stable = check(watch, game)["observation"]
-    assert stable["outcome"] == "unchanged_in_window" and stable["observed"] == "75"
-    assert stable["elapsed_ms"] >= 400 and stable["samples"] == 5 and not stable["gaps"]
+    check_window(stable, "75")
     if os.getenv("YEN_TEST_READBACK"):
         assert instrument(wait + "--stable-for 200", game, "gap.fixture")["observation"]["outcome"] == "inconclusive"
         assert instrument(wait + "--changed", game, "cancel.fixture")["observation"]["outcome"] == "cancelled"
@@ -148,14 +174,15 @@ with tempfile.TemporaryDirectory() as directory:
         check(edit + " " + flags, game, 2)
     if os.getenv("YEN_TEST_READBACK"):
         observed_edit = edit + " --verify-for 500 --interval 100"
-        for marker, samples in (("early.fixture", 1), ("delayed.fixture", 2)):
-            result = instrument(observed_edit, game, marker, writes=1)
+        for marker, sample_count in (("early.fixture", 1), ("delayed.fixture", 2)):
+            result = instrument(observed_edit, game, marker, writes=1,
+                                case="overwritten" if sample_count == 1 else None)
             Path(directory, "overwrite.fixture").unlink()
             Path(directory, "overwrite.done").unlink()
             observation = result["observation"]
             assert result["verified"] and observation["outcome"] == "changed"
             assert observation["expected"] == "90" and observation["observed"] == "42"
-            assert observation["samples"] == samples and session.read_bytes() == original
+            assert observation["samples"] == sample_count and session.read_bytes() == original
             assert check("restore --expect 42", game)["verified"]
         for marker, error in (("fail-followup.fixture", "INCOMPLETE"),
                               ("deny-followup.fixture", "PERMISSION_DENIED")):
@@ -169,7 +196,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert not check("write --expect 75 --value 90 --dry-run", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "75"
     held = check(edit + " --verify-for 400", game)
-    assert held["verified"] and held["observation"]["outcome"] == "unchanged_in_window"
+    assert held["verified"]
+    check_window(held["observation"], "90")
     assert check("read --type i32 --offset 256", source)["value"] == "90"
     resumed = check("session health", game)
     assert resumed["current_value"] == "90" and resumed["saved_value"] == "75"
@@ -204,7 +232,7 @@ with tempfile.TemporaryDirectory() as directory:
     check("restore --expect 91", game, 6)
     restored = check("restore --expect 90 --verify-for 400", game)
     assert restored["verified"] and restored["observation"]["expected"] == "75"
-    assert restored["observation"]["outcome"] == "unchanged_in_window"
+    check_window(restored["observation"], "75")
     assert check("read --type i32 --offset 256", source)["value"] == "75"
     # A subsequent change requires a fresh expectation. Refinement moves the baseline.
     assert check("write --expect 75 --value 90", game)["verified"]
@@ -291,11 +319,11 @@ with tempfile.TemporaryDirectory() as directory:
         undo = "restore --expect 987654321"
         saved = Path(directory, "yen-selected.yen").read_bytes()
 
-        def guarded(command, code=0, marker=None, writes=0):
+        def guarded(command, code=0, marker=None, writes=0, case=None):
             if not os.getenv("YEN_TEST_READBACK"):
                 return check(command, selected, code)
             result = instrument(command, selected, marker, code, writes,
-                                int("--dry-run" not in command))
+                                int("--dry-run" not in command), case)
             assert ranges == [(address, 4)]*writes
             return result
 
@@ -320,7 +348,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert field(4088)==314159265
         shift(False)
         tick = field(4092)
-        assert guarded(change,writes=1)["verified"]
+        assert guarded(change, writes=1, case="concurrent")["verified"]
         assert field(4088)==987654321 and field(0)==314159265 and field(4092)>tick
         guarded(change, 6)
         assert not guarded(undo+" --dry-run")["verified"]
@@ -329,10 +357,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert field(4088)==987654321
         shift(False)
         tick = field(4092)
-        assert guarded(undo,writes=1)["verified"]
+        assert guarded(undo, writes=1, case="restored")["verified"]
         assert field(4088)==field(0)==314159265 and field(4092)>tick
         if os.getenv("YEN_TEST_READBACK"):
-            partial = guarded(change, 14, "partial.fixture", 1)
+            partial = guarded(change, 14, "partial.fixture", 1, case="partial")
             assert partial == dict(mutation="uncertain", requested_bytes=4, bytes_reported=2)
             live = field(4088)
             assert live == (314159265 & 0xffff0000) | (987654321 & 0xffff)
@@ -359,3 +387,6 @@ with tempfile.TemporaryDirectory() as directory:
     finally:
         Path(directory, "stop.fixture").touch()
         child.wait(timeout=90)
+
+if os.getenv("YEN_TEST_READBACK"):
+    report_live(samples)

@@ -154,3 +154,29 @@ With both relationship commands available, the four cold agent replays used
 
 With context filtering, the four cold agent replays used 915, 841, 841 and
 897 tokens (3,494 total, 31.4% below v0.3.1).
+
+## Matrix v1
+
+The versioned fixtures in tests/sandbox.c and tests/balance.py (seed 11)
+drive benchmarks/agent.py and tests/live.py. Require assertions. CTest gates
+the four comparable decisions and separately scores resume, the 67 minus 25
+relationship and a synchronized second pair. The last case requires an
+inconclusive decision. Neither a held-out event nor an immediate read-back
+proves persistence. The four comparable cold cases cost 3,498 tokens versus
+5,091 on 0.3.1. With token counting enabled each must stay within 950 tokens.
+Offline checks always enforce call and byte ceilings. No model is required.
+
+Run the instrumented Wine suite as in docs/compatibility.md. Set YEN_TOKENS=1
+with the same cached vocabulary to include live token counts. Only share the
+aggregate JSON lines beginning with {"matrix". The live rows measure the
+decision operation on prepared state, excluding setup and independent probes.
+A cold row adds the measured doctor invocation and the skill, launcher and
+source references. Warm assumes these are loaded. Both reuse the same observed
+edit. No extra edit is performed for scoring. A partial transfer terminates
+the case. A separate test reads the field before exercising recovery.
+
+Elapsed milliseconds include launch. Peak bytes measure the largest direct
+child RSS, excluding other Wine processes. Timing and RSS vary by host and
+are diagnostic. Turns count scripted user inputs, one per task or six reported
+balances. The harness checks observed outcomes, access and write calls rather
+than predicting how a particular model will behave.

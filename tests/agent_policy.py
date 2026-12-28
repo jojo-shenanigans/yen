@@ -28,3 +28,14 @@ for bad in (dict(ok=False, error=dict(code='STALE_SOURCE', retryable=True)),
     except (AssertionError, ValueError):
         continue
     raise AssertionError('Accepted unsafe retry or missing evidence')
+
+from matrix import live_decision
+
+for bad in (dict(ok=False, result=dict(mutation='uncertain'), error=dict(retryable=True)),
+            dict(ok=True, result=dict(persistence='known', verified=True), command='write'),
+            dict(ok=True, result=dict(coverage='partial', verdict='consistent'))):
+    try:
+        live_decision(bad)
+    except AssertionError:
+        continue
+    raise AssertionError('Accepted an unsafe live decision')
