@@ -66,13 +66,21 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - run: |
+      - name: Build with MinGW-w64
+        run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 wine64 wine
           cmake -S . -B build -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
-          export WINEDEBUG=-all WINEPREFIX="$RUNNER_TEMP/yen-wine"
+      - name: Exercise Windows binaries under Wine
+        env:
+          WINEPREFIX: ${{ runner.temp }}/yen-wine
+          WINEDEBUG: -all
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+        run: |
+          server=$(command -v wineserver || dpkg-query -L wine64 | grep -E '/wineserver64$')
+          test -x "$server"
           wineboot -u
-          wineserver -p120
+          "$server" -p300
           python3 tests/test.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
           python3 tests/live.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
