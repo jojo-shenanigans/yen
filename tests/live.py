@@ -26,16 +26,29 @@ def start(directory):
 
 
 with tempfile.TemporaryDirectory() as directory:
-    def check(command, source, code=0, binary=yen):
+    def check(command, source, code=0, binary=yen, writes=None):
         proc = subprocess.run([*launcher, binary, *command.split(), *source, "--json"],
                               cwd=directory, capture_output=True, timeout=30)
         assert proc.returncode == code, (proc.stdout, proc.stderr)
+        if writes is not None:
+            assert proc.stderr.count(b"write-call") == writes, proc.stderr
+            assert proc.stderr.count(b"write-access") == writes, proc.stderr
+            assert b"writer-still-open" not in proc.stderr
         data = json.loads(proc.stdout)
         if validator:
             validator.validate(data)
         assert data["ok"] == (code == 0)
         print(command, data, flush=True)
         return data.get("result")
+
+    def instrument(command, args, marker=None, code=0, writes=0):
+        if marker:
+            Path(directory, marker).touch(exist_ok=False)
+        try:
+            return check(command, args, code, os.environ["YEN_TEST_READBACK"], writes)
+        finally:
+            if marker:
+                Path(directory, marker).unlink()
 
     child, source = start(directory)
     target = ["--game", "yen-sandbox.exe", "--pid", source[3]]
@@ -74,6 +87,17 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("write --expect 75 --value 90", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "90"
     check("write --expect 75 --value 90", game, 6)
+    signal = Path(directory, "overwrite.fixture")
+    signal.touch(exist_ok=False)
+    deadline = time.monotonic() + 5
+    while not Path(directory, "overwrite.done").exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    signal.unlink()
+    Path(directory, "overwrite.done").unlink()
+    assert check("read --type i32 --offset 256", source)["value"] == "42"
+    assert check("restore --expect 42", game)["verified"]
+    assert check("write --expect 75 --value 90", game)["verified"]
     check("restore --expect 91", game, 6)
     assert check("restore --expect 90", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "75"
@@ -90,7 +114,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("restore --expect 70", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "90"
     if os.getenv("YEN_TEST_READBACK"):
-        check("write --expect 90 --value 81", game, 15, os.environ["YEN_TEST_READBACK"])
+        instrument("write --expect 90 --value 81", game, "fail-verify.fixture", 15, 1)
         assert check("read --type i32 --offset 256", source)["value"] == "81"
         assert check("restore --expect 81", game)["verified"]
     check("refine --session live --unchanged --limit 0", source)

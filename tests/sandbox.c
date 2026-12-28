@@ -26,6 +26,15 @@ int main(int argc, char **argv) {
             Sleep(50);
             if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
                 break;
+            if (damaged && *(volatile unsigned char *)(data + 256) == 90 &&
+                GetFileAttributesA("overwrite.fixture") != INVALID_FILE_ATTRIBUTES) {
+                *(volatile unsigned char *)(data + 256) = 42;
+                HANDLE ack = CreateFileA("overwrite.done", GENERIC_WRITE, FILE_SHARE_DELETE, NULL,
+                                         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+                if (ack == INVALID_HANDLE_VALUE)
+                    return 1;
+                CloseHandle(ack);
+            }
             if (damaged == 1 && GetFileAttributesA("spend.fixture") != INVALID_FILE_ATTRIBUTES) {
                 *(volatile unsigned char *)(data + 256) = 70;
                 damaged = 2;
