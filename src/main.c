@@ -1,5 +1,6 @@
 #include "storage.h"
 #include <errno.h>
+#include <float.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -222,18 +223,23 @@ static void page(const Work *w, size_t total) {
                w->rows[i].text);
     printf("]");
 }
-static int acquire(const Args *a, Source *s) {
+static int acquire(const Args *a, Source *s, const Identity *expected) {
     const char *source = get(a, "source");
     if (equal(source, "runtime")) {
         if (get(a, "input") || !yen_number(get(a, "pid"), &s->id.pid) ||
             !yen_number(get(a, "base"), &s->id.base) ||
             !yen_number(get(a, "length"), &s->id.length))
             return ARGS;
-        return yen_live(s);
+        if (expected && (expected->pid != s->id.pid || expected->base != s->id.base ||
+                         expected->length != s->id.length))
+            return STALE;
+        return yen_live(s, expected);
     }
     if ((source && !equal(source, "dump")) || get(a, "pid") || get(a, "base") || get(a, "length") ||
         !get(a, "input"))
         return ARGS;
+    if (expected && expected->pid)
+        return STALE;
     return yen_load(get(a, "input"), s);
 }
 static int type_options(const Args *a, Query *q) {
@@ -352,7 +358,7 @@ static int filter(const Args *a, Query *q, bool prior) {
         char *end;
         errno = 0;
         q->tolerance = strtod(tol, &end);
-        if (q->type->kind != YEN_FLOAT || errno || *end || !isfinite(q->tolerance) ||
+        if (q->type->kind != YEN_FLOAT || errno || *end || !(q->tolerance <= DBL_MAX) ||
             q->tolerance < 0)
             return ARGS;
     }
@@ -552,10 +558,10 @@ static int run(const Args *a, Work *w) {
         }
     }
     Source *s = &w->src;
-    int e = acquire(a, s);
+    int e = acquire(a, s, refine ? &h->id : NULL);
     if (e)
         return e;
-    if (refine && (h->size != s->size || memcmp(&h->id, &s->id, sizeof s->id)))
+    if (refine && h->size != s->size)
         return STALE;
     if (equal(cmd, "inspect")) {
         if (!a->quiet)

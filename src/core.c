@@ -95,7 +95,7 @@ bool yen_parse(const Type *t, bool big, const char *s, Pattern *p) {
             v = bits;
         } else {
             double d = strtod(s, &end);
-            if (!isfinite(d) || (errno && d == 0))
+            if (!(fabs(d) <= DBL_MAX) || (errno && d == 0))
                 return false;
             memcpy(&v, &d, 8);
         }
@@ -133,7 +133,7 @@ bool yen_format(const Query *q, const byte *b, char out[YEN_TEXT]) {
     }
     if (k == YEN_FLOAT) {
         double d = real_value(q, b);
-        if (!isfinite(d))
+        if (!(fabs(d) <= DBL_MAX))
             return false;
         snprintf(out, YEN_TEXT, "%.*g", q->width == 4 ? 9 : 17, d);
         return true;
@@ -162,7 +162,7 @@ static int order(const Query *q, const byte *a, const byte *b) {
     return (x > y) - (x < y);
 }
 static bool valid_value(const Query *q, const byte *p) {
-    return (q->type->kind != YEN_FLOAT || isfinite(real_value(q, p))) &&
+    return (q->type->kind != YEN_FLOAT || fabs(real_value(q, p)) <= DBL_MAX) &&
            (q->type->kind != YEN_BOOLEAN || *p <= 1);
 }
 bool yen_compare(const Query *q, const byte *p, const byte *old) {

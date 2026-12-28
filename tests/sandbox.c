@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
         fflush(stdout);
         for (int i = 0; i < 20; i++) {
             Sleep(1000);
-            data[256] = 75;
+            *(volatile unsigned char *)(data + 256) = 75;
         }
         return 0;
     }
@@ -30,12 +30,23 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 5; i++) {
         data[256] = i == 1 ? 75 : 100;
         data[272] = i == 3 ? 9 : 8;
+#ifdef _WIN32
+        HANDLE file =
+            CreateFileA(files[i], GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file == INVALID_HANDLE_VALUE)
+            return 1;
+        DWORD written = 0;
+        BOOL ok = WriteFile(file, data, sizeof data, &written, NULL);
+        if (!CloseHandle(file) || !ok || written != sizeof data)
+            return 1;
+#else
         FILE *f = fopen(files[i], "wbx");
         if (!f)
             return 1;
         size_t n = fwrite(data, 1, sizeof data, f);
         if (fclose(f) || n != sizeof data)
             return 1;
+#endif
     }
     return 0;
 }

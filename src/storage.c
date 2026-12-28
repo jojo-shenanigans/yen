@@ -121,7 +121,7 @@ int yen_save(const char *path, Source *s) {
     fclose(f);
     return status;
 }
-int yen_live(Source *s) {
+int yen_live(Source *s, const Identity *expected) {
 #ifdef _WIN32
     Identity *id = &s->id;
     if (!id->pid || id->pid > UINT32_MAX || !id->length || id->length > MAX_LIVE ||
@@ -140,6 +140,10 @@ int yen_live(Source *s) {
     id->birth = ((uint64_t)creation.dwHighDateTime << 32) | creation.dwLowDateTime;
     if (!id->birth) {
         result = UNSUPPORTED;
+        goto done;
+    }
+    if (expected && expected->birth != id->birth) {
+        result = STALE;
         goto done;
     }
     if (!VirtualQueryEx(h, address, &info, sizeof info))
@@ -163,6 +167,7 @@ done:
     return result;
 #else
     (void)s;
+    (void)expected;
     return UNSUPPORTED;
 #endif
 }

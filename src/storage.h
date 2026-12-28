@@ -38,7 +38,7 @@ typedef struct {
 } State;
 int yen_load(const char *, Source *);
 int yen_save(const char *, Source *);
-int yen_live(Source *);
+int yen_live(Source *, const Identity *);
 int yen_store(const char *, State *, bool);
 int yen_fetch(const char *, State *);
 int yen_list(const char *, bool);

@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("inspect", source)["birth"] != "0"
     assert check("read --type i32 --offset 260", source)["value"] == "100"
     assert check("scan --session live --type i32 --unknown --align 4 --limit 0", source)["total_matches"] == 128
+    check("refine --session live --changed", [*source[:-1], "511"], 13)
     time.sleep(1.2)
     check("refine --session live --unchanged --limit 0", source)
     assert check("aob --pattern DE", source)["total_matches"] == 1
