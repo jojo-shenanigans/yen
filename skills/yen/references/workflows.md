@@ -4,9 +4,8 @@ In a fresh private directory, run the separately built yen-sandbox once. These c
 
 ```sh
 yen inspect --input initial.bin --json
-yen scan --input initial.bin --type i32 --value 100 --session health --json
+yen scan --input initial.bin --type i32 --value 100 --session health --limit 0 --json
 yen refine --input damaged.bin --session health --decreased --json
-yen matches --session health --limit 20 --json
 yen aob --input initial.bin --pattern "D? AD ?? EF" --json
 yen compare --input damaged.bin --previous initial.bin --type i32 --align 4 --changed --json
 yen read --input damaged.bin --offset 0x100 --type i32 --json
@@ -18,4 +17,4 @@ yen read --input restored.bin --type i32 --offset 256 --json
 yen session delete --session health --json
 ```
 
-The first scan returns two hits. A health change isolates 0x100, with value "75". The sandbox layout confirms it. The pattern starts at 0x130. Require verified=true after real writes and confirm 100 then 75. Compare restored.bin byte for byte with damaged.bin. A scan for u8 255 limited to [0,16) returns zero. Stop there unless you have evidence for changing bounds or type.
+The first scan counts two hits without listing them. Read the surviving match directly from refine. Use matches to resume from a saved observation. A health change isolates 0x100, with value "75". The sandbox layout confirms it. The pattern starts at 0x130. Require verified=true after real writes and confirm 100 then 75. Compare restored.bin byte for byte with damaged.bin. A scan for u8 255 limited to [0,16) returns zero. Stop there unless you have evidence for changing bounds or type.

@@ -1,5 +1,13 @@
 # Command reference
 
+Use --limit 0 for counts and a small positive limit when a surviving value matters.
+A complete search can have a truncated page. For a named game refinement, subtract
+total_matches and invalidated_candidates from the previous total to count filtered
+locations. Report both losses when mixed. For example, 5 prior, 1 surviving and 2
+invalidated means 2 filtered. If all expired, check process and allocation lifetime.
+If valid candidates failed the filter, revisit timing, bounds and type. Stop on zero
+or stale identity. Never treat saved matches as a current read.
+
 Append --json to every invocation. Use COMMAND --help to list options. --quiet suppresses successful output and conflicts with --json. --no-color is accepted. There is no color by default.
 
 - inspect takes --input FILE or the runtime group. snapshot also requires --output NEW.

@@ -12,9 +12,8 @@ Try it without a game. Build `yen` and `yen-sandbox`, add both to your PATH, and
 
 ```sh
 yen-sandbox
-yen scan --input initial.bin --type i32 --value 100 --session hp
-yen refine --input damaged.bin --session hp --decreased
-yen matches --session hp --json
+yen scan --input initial.bin --type i32 --value 100 --session hp --limit 0 --json
+yen refine --input damaged.bin --session hp --decreased --json
 ```
 
 The sandbox creates five snapshots. The first scan finds two matches. After the hit, only the value at `0x100` dropped to `75`.
@@ -26,9 +25,9 @@ You can also [search for byte patterns, compare snapshots, and edit a copy](skil
 Replace `Game.exe` with the name of your game’s Windows executable. On Wine or CrossOver, run yen in the same prefix or bottle as the game.
 
 ```sh
-yen scan --game Game.exe --type i32 --value 100 --session player
+yen scan --game Game.exe --type i32 --value 100 --session player --limit 0 --json
 # Take damage, then search for the health shown on screen.
-yen refine --game Game.exe --session player --value 75
+yen refine --game Game.exe --session player --value 75 --json
 ```
 
 Before editing, confirm that the last match tracks another change in health. A [live edit](skills/yen/references/sources.md) requires one match and the expected value. You can preview it with `--dry-run` and undo it with `restore` before refining again. **Refining replaces the restore point.**
@@ -76,7 +75,7 @@ sha256sum -c yen-0.3.1-checksums.txt
 
 Copy [`skills/yen`](skills/yen/SKILL.md) into a trusted project at `.agents/skills/yen` for [Codex](https://developers.openai.com/codex/skills/) or `.claude/skills/yen` for [Claude Code](https://code.claude.com/docs/en/skills).
 
-Start with `yen capabilities --json`. Check the [exit code](skills/yen/references/errors.md) and `ok` before reading the result. [JSON guide](docs/json.md) · [Schema](schemas/response.json)
+For builds from this checkout, start with `yen doctor --no-path --json`. Use the matching packaged skill with older binaries. Check the [exit code](skills/yen/references/errors.md) and `ok` before reading the result. [JSON guide](docs/json.md) · [Schema](schemas/response.json)
 
 ## Contributing
 

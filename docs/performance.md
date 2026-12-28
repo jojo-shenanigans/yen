@@ -42,3 +42,34 @@ To compare against the release, build tag v0.3.1 in a separate checkout and
 run the **current** script with its two executables and
 `--baseline --skill /path/to/v0.3.1/skills/yen --tokens`. Use the same host.
 The legacy diagnostic path is normalized to /fixture before counting.
+
+The table isolates the agent preflight and skill changes before adding the observation commands.
+
+| Cold scenario | Required decision | Calls before → after | Tokens before → after |
+| --- | --- | --- | --- |
+| Unique | Seek confirmation of 75 at 0x100 | 6 → 4 | 1,231 → 836 |
+| Ambiguous | Request another observation for two matches | 5 → 3 | 1,157 → 762 |
+| Zero | Stop with zero matches | 5 → 3 | 1,157 → 762 |
+| Stale | Stop on a changed input size without retrying | 6 → 4 | 1,546 → 818 |
+
+Measured on macOS arm64 with the GPT-4.1-2025-04-14 tokenizer profile.
+The fixed wrapper counts each loaded Markdown file, space-joined yen command
+and UTF-8 stdout document separately, including output newlines. It excludes
+chat framing, model reasoning, launcher diagnostics and user prose. These are
+scripted decisions for one synthetic request per case with zero retries.
+Costs describe the replay, not measured behavior of a deployed agent.
+
+Cold cases include SKILL.md, preflight and initial file inspection. The task
+supplies the type and fixture names. Only the legacy stale case needs the error
+reference because the current skill covers STALE_SOURCE inline. The total fell
+from 5,091 to 3,178 tokens (37.6%). Charging both versions for that reference
+would bring the new total to 3,511 (31.0% savings). Both clear the 30% suite
+target without another JSON format.
+
+Warm cases reuse trusted setup and exclude the initial skill load. The original
+three-command example returned 238 + 206 + 192 = 636 bytes. Both binaries can
+reach the same unique candidate in two calls with 172 + 206 = 378 bytes and
+145 tokens including commands. The optimized baseline already uses this path.
+Each JSON line includes elapsed wall time and the maximum child RSS in bytes
+across yen calls, excluding fixture creation and tokenization. Compare repeated
+runs on the same system. These tiny fixtures do not predict live scan costs.

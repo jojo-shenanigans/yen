@@ -59,7 +59,10 @@ with tempfile.TemporaryDirectory() as directory:
         time.sleep(0.05)
     narrowed = check("refine --decreased", game)
     assert narrowed["total_matches"] == 1 and narrowed["matches"][0]["value"] == "75"
-    assert narrowed["invalidated_candidates"] >= 1
+    invalidated = narrowed["invalidated_candidates"]
+    assert invalidated >= 1
+    # The unchanged maximum is filtered while the released allocation expires.
+    assert first["total_matches"] - narrowed["total_matches"] - invalidated >= 1
     check("write --expect 176402833 --value 1", transient, 13)
     empty = check("refine --unchanged", transient)
     assert empty["total_matches"] == 0 and empty["invalidated_candidates"] == 1
