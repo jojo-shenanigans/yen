@@ -75,7 +75,7 @@
         "operators": {"type":"array"},
         "sessions": {"type":"array"},
         "deleted": {"const":true},
-        "cwd": {"type":["string","null"]},
+        "cwd": {"type":["string","null"],"description":"Working directory, or null when unavailable or omitted with doctor --no-path."},
         "sources": {"type":"array"},
         "limits": {"type":"object"}
       },

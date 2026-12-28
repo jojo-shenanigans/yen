@@ -55,5 +55,5 @@ int yen_list(const char *, bool);
 int yen_delete(const char *);
 bool yen_name(const char *);
 uint64_t yen_hash(const byte *, size_t);
-void yen_doctor(const char *);
+void yen_doctor(const char *, bool omit_path);
 #endif

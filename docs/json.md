@@ -2,6 +2,15 @@
 
 Use --json and capture stdout separately. Check the process exit code and ok. Parse exactly one UTF-8 document using [the response schema](../schemas/response.json). Values are strings to preserve 64-bit precision. Offsets are lowercase 0x strings relative to the supplied span. Named game results use addressing="absolute" with a numeric pid. matches returns saved observations, not fresh reads. Counts and sizes are bounded JSON integers. Use command names without the session prefix for session subcommands. The result on errors may be absent or empty. Ignore it and use error.code, message and retryable. See [exit codes](../skills/yen/references/errors.md). Launcher failure, external termination or a broken pipe can prevent a complete document.
 
+For agent preflight, run `yen doctor --no-path --json` once per trusted launcher,
+executable and environment. It skips the directory lookup and returns `cwd: null`
+with the same capabilities and access checks as doctor. Plain doctor can include
+a private path. The null value alone cannot distinguish omission from lookup
+failure. Check the expected version, schema, platform, architecture and source
+flags. Session and temporary directory access are separate from runtime support.
+Stop on nonzero exit, missing JSON or incompatibility. Repeat preflight after a
+bottle change and verify the target independently on every live operation.
+
 Successful searches count all matches even when the page is empty. complete refers to the scan, truncated to the returned subset. Increase --skip by returned_matches with a positive limit to page through a persisted session. An invocation that times out returns exit 8 without installing partial results. The deadline is cooperative, checked periodically during scanning and before saving. Blocking I/O and OS scheduling can exceed it. An external kill has no JSON guarantee.
 
 Named game refine returns invalidated_candidates, the number of prior locations no longer covered by the original eligible allocation. A changed value that fails the filter does not contribute to this count. If all locations expire, the completed result has zero matches. This count belongs to the invocation and is not stored in the session.

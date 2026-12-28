@@ -36,7 +36,7 @@ typedef struct {
 static const Command commands[] = {
     {"help", " "},
     {"version", " "},
-    {"doctor", " dir "},
+    {"doctor", " dir no-path "},
     {"capabilities", " "},
     {"inspect", INPUT},
     {"read", INPUT TYPE " offset "},
@@ -148,7 +148,7 @@ static int parse(Args *a, int argc, char **argv) {
         if (!includes(a->cmd->options, k) || get(a, k) || a->count >= 40)
             return ARGS;
         const char *v = "1";
-        if (!includes(" dry-run unknown changed unchanged increased decreased ", k)) {
+        if (!includes(" no-path dry-run unknown changed unchanged increased decreased ", k)) {
             if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2))
                 return ARGS;
             v = argv[i];
@@ -191,7 +191,7 @@ static void capabilities(const Args *a, const char *dir) {
         printf("%s\"%s\"", i ? "," : "", yen_ops[i]);
     printf("]");
     if (equal(a->cmd->name, "doctor"))
-        yen_doctor(dir);
+        yen_doctor(dir, get(a, "no-path") != NULL);
 }
 typedef struct {
     size_t offset;

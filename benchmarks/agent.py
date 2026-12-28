@@ -82,7 +82,7 @@ def replay(exe, sandbox, case, mode, baseline):
         Path(directory, 'short.bin').write_bytes(b'x')
         start = time.monotonic()
         if mode == 'cold':
-            if baseline or VERSION == '0.3.1':
+            if baseline:
                 for command in ('version', 'capabilities', 'doctor'):
                     assert call(command)['result']['version'] == '0.3.1'
             else:

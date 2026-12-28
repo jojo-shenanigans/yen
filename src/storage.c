@@ -328,7 +328,7 @@ int yen_list(const char *dir, bool quiet) {
         printf("]");
     return OK;
 }
-void yen_doctor(const char *dir) {
+void yen_doctor(const char *dir, bool omit_path) {
     char cwd[4096];
     const char *tmp = getenv("TEMP");
     if (!tmp)
@@ -339,6 +339,10 @@ void yen_doctor(const char *dir) {
 #endif
     printf(",\"session_access\":%s,\"temp_access\":%s,\"cwd\":", access(dir, 6) ? "false" : "true",
            tmp && !access(tmp, 6) ? "true" : "false");
+    if (omit_path) {
+        printf("null");
+        return;
+    }
 #ifdef _WIN32
     wchar_t wide[4096];
     if (!_wgetcwd(wide, 4096) || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, cwd,

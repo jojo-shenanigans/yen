@@ -51,7 +51,18 @@ with tempfile.TemporaryDirectory() as directory:
     assert Path(directory, 'initial.bin').read_bytes() == Path(directory, 'reset.bin').read_bytes()
     assert run('version')['version'] == version
     caps = run('capabilities')
-    assert run('doctor')['cwd']
+    doctor = run('doctor')
+    assert doctor['cwd']
+    private = run('doctor --no-path')
+    assert private == dict(doctor, cwd=None)
+    assert all(private[k] == v for k, v in caps.items())
+    assert private['version'] == version and private['platform'] and private['arch']
+    runtime = next(s for s in private['sources'] if s['kind'] == 'runtime')
+    for field in ('available', 'game_scan', 'conditional_game_edit'):
+        assert runtime[field] is (private['platform'] == 'windows')
+    assert not run('doctor --no-path --dir nonexistent')['session_access']
+    run('doctor --no-path --no-path', 2)
+    run('capabilities --no-path', 2)
     for command in caps['commands']:
         assert run(command+' --help')['usage']
     run('bad', 2)
