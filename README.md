@@ -18,6 +18,8 @@ yen refine --input damaged.bin --session hp --decreased --json
 
 The sandbox creates five snapshots. The first scan finds two matches. After the hit, only the value at `0x100` dropped to `75`.
 
+To keep both possibilities, run `yen session checkpoint --session hp --slot 1 --event start --json` before refinement. [Fork the saved search](skills/yen/references/workflows.md) to find the unchanged maximum or resume with `yen session history --session hp --json`.
+
 You can also [search for byte patterns, compare snapshots, and edit a copy](skills/yen/references/workflows.md). The original file stays intact.
 
 ## In a running game

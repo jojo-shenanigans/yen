@@ -9,7 +9,7 @@ Run `yen doctor --no-path --json` once per binary, launcher and bottle. These in
 
 Inspect file provenance, size and layout. For counts use `scan --session NAME --limit 0`. Use refine results directly. Require complete=true. Use total_matches, never page size. Request details only when needed. `matches` reads saved values.
 
-For live monitoring use [watch or wait](references/commands.md) once. For live refinements separate invalidated_candidates from filtered losses using [commands](references/commands.md).
+Resume with `session history`, then `session health` with the source. For live monitoring use [watch or wait](references/commands.md) once. For live refinements separate invalidated_candidates from filtered losses using [commands](references/commands.md).
 
 - Zero — report and stop.
 - Many — ask for a distinguishing change.

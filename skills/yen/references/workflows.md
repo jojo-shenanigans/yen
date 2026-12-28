@@ -5,7 +5,14 @@ In a fresh private directory, run the separately built yen-sandbox once. These c
 ```sh
 yen inspect --input initial.bin --json
 yen scan --input initial.bin --type i32 --value 100 --session health --limit 0 --json
+yen session checkpoint --session health --slot 1 --event start --json
 yen refine --input damaged.bin --session health --decreased --json
+yen session history --session health --json
+yen session diff --session health --slot 1 --json
+yen session health --session health --input damaged.bin --json
+yen session fork --session health --slot 1 --as bank --input damaged.bin --unchanged --json
+yen session delete --session bank --json
+yen session delete --session health --slot 1 --json
 yen aob --input initial.bin --pattern "D? AD ?? EF" --json
 yen compare --input damaged.bin --previous initial.bin --type i32 --align 4 --changed --json
 yen read --input damaged.bin --offset 0x100 --type i32 --json

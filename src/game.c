@@ -218,8 +218,9 @@ int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *
     if (e)
         return e;
     uint64_t stamp = (uint64_t)time(NULL), count = next->set.count;
-    next->h = (Header){2,        old ? old->h.created : stamp,
-                       stamp,    identity.base,
+    uint64_t expired = (old ? yen_expired_total(&old->h) : 0) + next->invalidated_candidates;
+    next->h = (Header){3,        old ? old->h.created : stamp,
+                       stamp,    expired,
                        count,    (uint64_t)(q->type - yen_types),
                        q->width, 0,
                        count,    q->step,

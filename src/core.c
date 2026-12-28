@@ -236,3 +236,48 @@ bool yen_scan(const Query *q, Buffer buf, const Candidates *old, Candidates *out
     }
     return true;
 }
+
+// Refinement can only remove locations. Reject additions or changed allocation identities.
+bool yen_diff(const Query *q, bool game, const Candidates *before, const Candidates *after,
+              Visitor visit, void *ctx) {
+    if (!q->width || !q->step || after->count > before->count ||
+        (game && (q->start || q->end != before->count)))
+        return false;
+    const Location *a = (const Location *)before->bits, *b = (const Location *)after->bits;
+    size_t j = 0, k = 0;
+    for (size_t i = q->start; i < q->end; i += game ? 1 : q->step) {
+        size_t offset = i;
+        if (game) {
+            if (j == after->count)
+                break;
+            if (a[k].address != b[j].address) {
+                k++;
+                continue;
+            }
+            if (a[k].allocation != b[j].allocation)
+                return false;
+            offset = a[k].address;
+        } else {
+            if (!yen_selected(before, i)) {
+                if (yen_selected(after, i))
+                    return false;
+                continue;
+            }
+            if (!yen_selected(after, i)) {
+                k++;
+                continue;
+            }
+        }
+        if (j >= after->count || k >= before->count)
+            return false;
+        const byte *value = after->values + j * q->width;
+        if (!valid_value(q, value) || !valid_value(q, before->values + k * q->width))
+            return false;
+        if (visit && yen_compare(q, value, before->values + k * q->width) &&
+            !visit(ctx, offset, value))
+            return false;
+        j++;
+        k++;
+    }
+    return j == after->count;
+}

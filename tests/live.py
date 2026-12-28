@@ -92,6 +92,8 @@ with tempfile.TemporaryDirectory() as directory:
     session = Path(directory, "yen-health.yen")
     original = session.read_bytes()
     check("session checkpoint --slot 2 --event spend", ["--session", "health"])
+    delta = check("session diff --slot 1 --to 2", ["--session", "health"])
+    assert delta["expired"] == invalidated and delta["filtered"] >= 1 and delta["changed"] == 1
     checkpoint = Path(directory, "yen-health.2.yen")
     before = checkpoint.read_bytes()
     check("write --expect 75 --value 90 --slot 2", game, 2)
@@ -150,6 +152,9 @@ with tempfile.TemporaryDirectory() as directory:
     held = check(edit + " --verify-for 400", game)
     assert held["verified"] and held["observation"]["outcome"] == "unchanged_in_window"
     assert check("read --type i32 --offset 256", source)["value"] == "90"
+    resumed = check("session health", game)
+    assert resumed["current_value"] == "90" and resumed["saved_value"] == "75"
+    assert session.read_bytes() == original
     fork = check("session fork --slot 2 --as branch --increased", game)
     assert fork["session"] == "branch" and fork["matches"][0]["value"] == "90"
     branch = [*target, "--session", "branch"]
@@ -208,6 +213,7 @@ with tempfile.TemporaryDirectory() as directory:
     other, restarted = start(directory)
     check("refine --session live --changed", restarted, 13)
     game = ["--game", "yen-sandbox.exe", "--pid", restarted[3], "--session", "health"]
+    check("session health", game, 13)
     check("session fork --slot 2 --as restarted", game, 13)
     assert not Path(directory, "yen-restarted.yen").exists()
     check("watch", game, 13)

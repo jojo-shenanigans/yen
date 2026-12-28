@@ -80,3 +80,7 @@ the same four cold replays measured 856, 782, 782 and 838 tokens respectively
 monitoring has a separate check in tests/live.py that bounds the tested UTF-8
 JSON responses to 512 bytes, including the final newline. The CLI returns one
 document for the entire observation window.
+
+With checkpoint and resume guidance, the four cold replays used 888, 814,
+814 and 870 tokens (3,386 total, 33.5% below v0.3.1). These cases include
+discovery but do not run the optional checkpoint workflow.

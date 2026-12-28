@@ -13,7 +13,7 @@ bottle change and verify the target independently on every live operation.
 
 Successful searches count all matches even when the page is empty. complete refers to the scan, truncated to the returned subset. Increase --skip by returned_matches with a positive limit to page through a persisted session. An invocation that times out returns exit 8 without installing partial results. The deadline is cooperative, checked periodically during scanning and before saving. Blocking I/O and OS scheduling can exceed it. An external kill has no JSON guarantee.
 
-Named game refine returns invalidated_candidates, the number of prior locations no longer covered by the original eligible allocation. A changed value that fails the filter does not contribute to this count. If all locations expire, the completed result has zero matches. This count belongs to the invocation and is not stored in the session.
+Named game refine returns invalidated_candidates, the number of prior locations no longer covered by the original eligible allocation. A changed value that fails the filter does not contribute to this count. If all locations expire, the completed result has zero matches. This count covers one invocation. Version 3 game sessions also persist the cumulative number of invalidations for comparisons.
 
 Schema v1 permits additive result fields. Incompatible changes require a version bump, updated fixtures and skill instructions. Example invocations are tested in tests/test.py.
 
@@ -56,3 +56,18 @@ verification succeeded but the follow-up failed, ok and verified remain true.
 The observation carries inconclusive and error_code. No automatic retry or
 rollback occurs. Treat a broken output stream as uncertain. Never infer durable
 game state from sampled memory.
+
+## Resuming a search
+
+History returns the active saved summary and a slot-ordered history array with
+total_checkpoints and returned_checkpoints. Each reported_event is supplied by
+the caller. Evidence marked saved includes type, total_matches, updated Unix
+seconds, age_seconds (minimum zero) and saved_value for a singleton.
+Health reports eligible_candidates as null until a source is supplied.
+A successful probe adds checked_source (file or live), the eligible count and
+current_value for a singleton. Probing leaves the restore point intact.
+
+Diff reports changed, unchanged, filtered and expired counts. Their sum is
+the earlier count. The standard matches page lists only changed locations
+with their later values. Incompatible observations return STALE_SOURCE.
+Fork returns the new session name and a standard matches page.

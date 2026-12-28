@@ -18,5 +18,22 @@ int main(void) {
             char out[YEN_TEXT];
             assert(yen_format(&q, q.low.data, out) && !strcmp(out, s));
         }
+    Query q = {.type = &yen_types[7], .width = 8, .op = UP};
+    assert(yen_parse(q.type, false, "18446744073709551614", &q.low));
+    assert(yen_parse(q.type, false, "18446744073709551615", &q.high));
+    assert(yen_compare(&q, q.high.data, q.low.data));
+    q.op = EQ;
+    assert(!yen_compare(&q, q.high.data, NULL));
+    q.type = &yen_types[9];
+    assert(yen_parse(q.type, false, "1", &q.low));
+    assert(yen_parse(q.type, false, "1.0000000000000002", &q.high));
+    assert(!yen_compare(&q, q.high.data, NULL));
+    Location left = {4096, 4096}, right = {4096, 2048};
+    Candidates first = {(byte *)&left, q.low.data, 1}, second = {(byte *)&right, q.low.data, 1};
+    q.op = CHANGED;
+    q.end = q.step = 1;
+    assert(!yen_diff(&q, true, &first, &second, NULL, NULL));
+    right = left;
+    assert(yen_diff(&q, true, &first, &second, NULL, NULL));
     return 0;
 }

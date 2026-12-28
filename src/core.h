@@ -36,6 +36,9 @@ typedef struct {
     byte *bits, *values;
     size_t count;
 } Candidates;
+typedef struct {
+    uint64_t address, allocation;
+} Location;
 typedef bool (*Visitor)(void *, size_t, const byte *);
 bool yen_number(const char *, uint64_t *);
 bool yen_pattern(const char *, bool, Pattern *);
@@ -44,5 +47,6 @@ bool yen_parse(const Type *, bool, const char *, Pattern *);
 bool yen_format(const Query *, const byte *, char[YEN_TEXT]);
 bool yen_compare(const Query *, const byte *, const byte *);
 bool yen_scan(const Query *, Buffer, const Candidates *, Candidates *, Visitor, void *);
+bool yen_diff(const Query *, bool, const Candidates *, const Candidates *, Visitor, void *);
 bool yen_selected(const Candidates *, size_t);
 #endif

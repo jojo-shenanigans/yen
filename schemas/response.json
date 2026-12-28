@@ -27,6 +27,9 @@
         "list",
         "checkpoint",
         "fork",
+        "history",
+        "health",
+        "diff",
         "show",
         "delete"
       ]
@@ -63,6 +66,20 @@
         "arch": {"type":"string"},
         "usage": {"type":"string","pattern":"^yen "},
         "session": {"type":"string"},
+        "updated":{"type":"integer","minimum":0},
+        "age_seconds":{"type":"integer","minimum":0},
+        "changed":{"type":"integer","minimum":0},
+        "unchanged":{"type":"integer","minimum":0},
+        "expired":{"type":"integer","minimum":0},
+        "filtered":{"type":"integer","minimum":0},
+        "total_checkpoints":{"type":"integer","minimum":0},
+        "returned_checkpoints":{"type":"integer","minimum":0},
+        "evidence":{"const":"saved"},
+        "checked_source":{"enum":["live","file"]},
+        "eligible_candidates":{"type":["integer","null"],"minimum":0},
+        "current_value":{"type":"string"},
+        "saved_value":{"type":"string"},
+        "history":{"type":"array","maxItems":8,"items":{"type":"object","required":["slot","type","updated","age_seconds","total_matches","evidence"],"properties":{"slot":{"type":"integer","minimum":1,"maximum":8},"reported_event":{"type":"string","pattern":"^[a-z0-9_-]{1,48}$"},"evidence":{"const":"saved"}}}},
         "slot":{"type":"integer","minimum":1,"maximum":8},
         "source": {"type":"string"},
         "kind": {"type":"string"},
@@ -181,6 +198,18 @@
           "then": {"properties":{"result":{"required":["size","verified"]}}}
         },
         {"if":{"properties":{"command":{"enum":["list"]}}},"then":{"properties":{"result":{"required":["sessions"]}}}},
+        {
+          "if": {"properties":{"command":{"const":"diff"}}},
+          "then": {"properties":{"result":{"required":["evidence", "matches", "changed", "unchanged", "filtered", "expired"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"const":"health"}}},
+          "then": {"properties":{"result":{"required":["type", "total_matches", "updated", "age_seconds", "evidence", "eligible_candidates"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"const":"history"}}},
+          "then": {"properties":{"result":{"required":["type", "total_matches", "updated", "age_seconds", "evidence", "eligible_candidates", "total_checkpoints", "returned_checkpoints", "history"]}}}
+        },
         {
           "if": {"properties":{"command":{"const":"fork"}}},
           "then": {"properties":{"result":{"required":["session","matches"]}}}

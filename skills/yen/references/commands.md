@@ -59,5 +59,8 @@ Use the same private directory and --session NAME for every command below.
 Check capabilities before using these commands with older binaries.
 
 - Before an action, run `session checkpoint --slot 1 --event start`. This copies the last saved state without reading the target. Optional event labels follow session naming rules. Omit secrets. Slots 1–8 are exclusive, each limited to 65,536 candidates and 8 MiB.
+- Resume with `session history --limit 2`. Page by slot with --skip. Inspect saved candidates with `matches --slot 1`. The event is a user report. Age refers to the saved observation.
+- Run `session health` with the original --game, --input or runtime range for a fresh read. Without a source eligibility is unknown. Stop on stale identity or zero eligible candidates. Confirm the intended field independently before editing.
+- Run `session diff --slot 1 --limit 0` for counts against the active session. Add --to 2 to compare against a later checkpoint. Page changed values with --skip and a positive --limit.
 - Run `session fork --slot 1 --as bank --unchanged` with a fresh source to keep the unchanged candidates in a new session. Standard refinement filters apply. Omitting the filter keeps every eligible candidate. The new observation becomes the branch restore point.
 - Delete each retained slot explicitly with `session delete --slot 1` before deleting its parent. Branches have independent lifetimes. There is no automatic eviction.

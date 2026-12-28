@@ -184,7 +184,7 @@ static uint64_t update(uint64_t h, const byte *p, size_t n) {
 }
 uint64_t yen_hash(const byte *p, size_t n) { return update(UINT64_C(14695981039346656037), p, n); }
 static size_t index_bytes(const Header *h) {
-    return h->version == 2 ? h->count * sizeof(Location) : (h->size + 7) / 8;
+    return h->version >= 2 ? h->count * sizeof(Location) : (h->size + 7) / 8;
 }
 static uint64_t checksum(const State *s, const Checkpoint *cp) {
     uint64_t head = yen_hash((const byte *)&s->h, sizeof s->h);
@@ -261,17 +261,17 @@ int yen_decode_session(FILE *f, State *s, Checkpoint *cp) {
                cp->slot > CHECKPOINT_SLOTS || cp->session[48] || cp->event[48] ||
                !yen_name(cp->session) || (*cp->event && !yen_name(cp->event))))
         goto done;
-    if (fread(h, sizeof *h, 1, f) != 1 || (h->version < 1 || h->version > 2) || h->size > YEN_MAX ||
+    if (fread(h, sizeof *h, 1, f) != 1 || (h->version < 1 || h->version > 3) || h->size > YEN_MAX ||
         h->type >= 12 || !h->width || h->width > YEN_PATTERN ||
         (yen_types[h->type].size && yen_types[h->type].size != h->width) || h->start > h->end ||
         h->end > h->size || !h->step || h->step > YEN_MAX || h->big > 1 || h->op >= OP_COUNT ||
         h->count > MAX_STATE / h->width)
         goto done;
-    if (h->version == 2 &&
+    if (h->version >= 2 &&
         ((yen_types[h->type].kind == RAW || yen_types[h->type].kind == YEN_BOOLEAN) ||
-         (h->step != 1 && h->step != h->width) || h->count > GAME_MAX || !h->id.pid ||
-         !h->id.birth || h->id.length || h->big || h->start || h->size != h->count ||
-         h->end != h->count))
+         (h->step != 1 && h->step != h->width) || h->count > GAME_MAX ||
+         yen_expired_total(h) > GAME_MAX - h->count || !h->id.pid || !h->id.birth || h->id.length ||
+         h->big || h->start || h->size != h->count || h->end != h->count))
         goto done;
     if (h->version == 1 && h->count > (h->end - h->start + h->step - 1) / h->step)
         goto done;
@@ -292,7 +292,7 @@ int yen_decode_session(FILE *f, State *s, Checkpoint *cp) {
     if (fread(s->set.bits, 1, bits, f) != bits || fread(s->set.values, 1, bytes, f) != bytes ||
         fread(&check, 8, 1, f) != 1 || check != checksum(s, cp))
         goto done;
-    if (h->version == 2) {
+    if (h->version >= 2) {
         const Location *loc = (const Location *)s->set.bits;
         for (size_t i = 0; i < h->count; i++) {
             if (!loc[i].allocation || loc[i].address < loc[i].allocation ||

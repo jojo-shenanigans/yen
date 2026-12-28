@@ -196,6 +196,27 @@ with tempfile.TemporaryDirectory() as directory:
         run(command+' --session health', 2)
         run(command+' --session health --game Game.exe', 7)
         run(command+' --session health --game Game.exe --offset 256', 2)
+    run(checkpoint+'2 --event spend')
+    history = 'session history --session health'
+    h = run(history+' --skip 1 --limit 1')
+    assert h['total_checkpoints']==2 and h['returned_checkpoints']==1
+    assert h['history'][0]['reported_event']=='spend' and h['saved_value']=='75'
+    assert run(history+' --skip 8')['history']==[]
+    assert run('matches --session health --slot 1')['total_matches']==2
+    delta = 'session diff --session health --slot 1'
+    d = run(delta)
+    assert d['changed']==1 and d['filtered']==1 and d['expired']==d['unchanged']==0
+    assert d['matches']==[{'offset':'0x100','value':'75'}]
+    assert run(delta+' --to 2 --limit 0')['truncated']
+    assert run(delta+' --skip 1')['matches']==[]
+    run(delta+' --to 1',2)
+    run('session diff --session health --slot 2 --to 1',13)
+    health = 'session health --session health'
+    assert run(health)['eligible_candidates'] is None
+    result = run(health+' --input initial.bin')
+    assert result['current_value']=='100' and result['saved_value']=='75'
+    run(health+' --input small',13)
+    run('session delete --session health --slot 2')
     branch = 'session fork --session health --slot 1 --as bank'
     run(branch, 2)
     run(branch+' --input small', 13)

@@ -45,3 +45,24 @@ missed slots without replaying them. The window covers at most 60 seconds and
 when delivered by the console. A launcher can terminate the process instead.
 Reads are not atomic with allocation checks. Reuse at the same address, short
 transitions between samples and changes after observation may escape detection.
+
+## Retained observations
+
+Checkpoint v1 files use yen-NAME.SLOT.yen in the same private directory.
+A 120-byte prefix stores a little-endian format marker, slot, two 49-byte
+NUL-terminated fields for session and reported event, and six reserved bytes.
+The checksum covers the session header, prefix, index and values in that order.
+The reader validates size and counts before allocating. Exclusive installation
+prevents replacement. Eight slots of at most 8 MiB and 65,536 candidates each
+bound retention per session. Keep one writer and restrict directory access.
+Deleting a parent requires clearing its slots. A fork installs a new session
+only after reading the source again and never inherits edit authorization.
+
+New sparse game sessions use version 3. The base field retains the image
+fingerprint. The former duplicate hash field counts cumulative allocation
+invalidations. Version 2 remains readable with zero prior invalidations as
+the baseline. Older binaries cannot read version 3. Diff checks creation time,
+source identity, type and layout, then checks for a subset of the original
+offsets or address and allocation pairs. It counts expired locations by the
+counter delta. Remaining losses were filtered. It cannot identify which lost
+address expired or detect reuse at the same address and allocation base.
