@@ -29,3 +29,16 @@ Run `python3 benchmarks/run.py build/yen` on Unix after the Release build. Measu
 | 1 | --json | 2.83 | 2.45–3.26 | 353.3 |
 
 Peak child RSS (bytes on macOS): 1343782912
+
+## Agent replay
+
+Run `python3 benchmarks/agent.py build/yen build/yen-sandbox` on native Linux
+or macOS. CTest runs the offline byte and decision checks. For token counts,
+use a separate environment with `tiktoken==0.12.0` and append `--tokens`.
+The first tokenized run needs the public o200k_base vocabulary or a populated
+TIKTOKEN_CACHE_DIR. No transcript is sent to a model.
+
+To compare against the release, build tag v0.3.1 in a separate checkout and
+run the **current** script with its two executables and
+`--baseline --skill /path/to/v0.3.1/skills/yen --tokens`. Use the same host.
+The legacy diagnostic path is normalized to /fixture before counting.
