@@ -541,3 +541,23 @@ done:
     free(pool);
     return true;
 }
+
+bool yen_valid_delta(int32_t delta) {
+    return delta && delta >= -CONTEXT_RADIUS && delta <= CONTEXT_RADIUS && delta % 4 == 0;
+}
+bool yen_relative(Location loc, int32_t delta, uint64_t *address) {
+    if (!yen_valid_delta(delta) || !loc.allocation || loc.address < loc.allocation ||
+        loc.address % 4 || loc.address > UINTPTR_MAX - 4)
+        return false;
+    if (delta < 0) {
+        uint64_t back = (uint64_t)(-delta);
+        if (back > loc.address - loc.allocation)
+            return false;
+        *address = loc.address - back;
+    } else {
+        if (loc.address > UINTPTR_MAX - 4 - (uint64_t)delta)
+            return false;
+        *address = loc.address + (uint64_t)delta;
+    }
+    return true;
+}

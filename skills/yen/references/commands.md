@@ -107,3 +107,13 @@ actual displayed sequence. No addresses are needed. The default caps are
 Report coverage, truncation, ties and validation failures. Treat every surviving
 pair as an observed explanation. A cache may be the only fit. Never use an ID
 as an address, a write target or evidence of persistence. Stop if inconclusive.
+
+## Distinguish duplicates
+
+For aligned four-byte integer game candidates, use a known nearby field as
+read-only evidence. For example, `yen context --game Game.exe --session hits --as selected --relative 8 --value 29 --json`
+tests the same integer type eight bytes after each candidate. Use a nonzero
+multiple of four within ±64 bytes. Both fields must share the allocation.
+Supply an unused destination and at most 4,096 candidates. Stop on ties or
+stale evidence. A matching neighbor may belong to a copy. Independently verify
+the field and obtain explicit authorization before any edit.

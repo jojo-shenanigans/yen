@@ -36,11 +36,16 @@ typedef struct {
 typedef struct {
     Header h;
     Candidates set;
+    Context guard;
     size_t invalidated_candidates, candidate_limit;
 } State;
 // Version 3 reuses the redundant image hash word. The image identity remains in id.base.
-static inline uint64_t yen_expired_total(const Header *h) { return h->version == 3 ? h->hash : 0; }
+static inline uint64_t yen_expired_total(const Header *h) { return h->version >= 3 ? h->hash : 0; }
 enum { GAME_MAX = 4194304, AMBIGUOUS = 16 };
+static inline bool yen_context_type(const Header *h) {
+    return (h->type == 4 || h->type == 5) && h->width == 4 && h->step == 4 && !h->big;
+}
+int yen_game_context(const char *, uint64_t, State *, Context);
 int yen_game(const char *, uint64_t, Query *, const State *, State *, void *);
 enum { OBSERVE_MIN_MS = 10, OBSERVE_MAX_MS = 60000, OBSERVE_MAX_SAMPLES = 601 };
 typedef struct {

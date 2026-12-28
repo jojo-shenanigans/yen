@@ -107,3 +107,17 @@ search checks its elapsed-time budget every 128 candidates and pairs. The
 default is 5 seconds, with a 60-second maximum. Deadlines are cooperative
 and include loading. Blocking file operations can overrun them. Timeout during
 loading returns the usual error. Timeout during search reports partial work.
+
+## Guarded four-byte candidates
+
+Context checks up to 4,096 existing aligned i32 or u32 game candidates through
+a read-only handle. A nonzero signed displacement in bytes must be a multiple
+of four within ±64. Both fields must fit eligible regions of the original
+allocation. Out-of-range or unavailable evidence aborts the entire filter.
+A unique match must still have its saved value. Creation is exclusive.
+
+Version 4 extends the version 3 sparse game header with eight bytes before
+the single location. A signed little-endian i32 displacement precedes the
+expected four context bytes. Both participate in the checksum immediately
+after the header. Older readers reject this version. Refinement and forking
+cannot discard a guard. Start from the original session for another filter.

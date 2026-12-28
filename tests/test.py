@@ -23,6 +23,9 @@ else:
     validator = jsonschema.Draft202012Validator(schema)
     for command in schema["properties"]["command"]["enum"]:
         assert not validator.is_valid(dict(schema_version=1, command=command, ok=True, result={}))
+    guarded = dict(session="filtered", type="i32", total_matches=1, guarded=True)
+    for invalid in (dict(guarded, type="i64"), dict(guarded, total_matches=2), dict(guarded, guarded=False)):
+        assert not validator.is_valid(dict(schema_version=1, command="context", ok=True, result=invalid))
     sample = dict(outcome='unchanged_in_window', expected='75', observed='75',
                   samples=5, gaps=0, elapsed_ms=400)
     watched = dict(pid=1, type='i32', observation=sample)
@@ -54,6 +57,13 @@ def run(args, status=0):
     assert doc['ok'] == (not status), doc
     calls += 1
     return doc.get('result')
+
+
+def seal(data):
+    checksum = 14695981039346656037
+    for byte in data[:-8]:
+        checksum = ((checksum ^ byte) * 1099511628211) % (1 << 64)
+    struct.pack_into('<Q', data, -8, checksum)
 
 
 check_fixture()
@@ -126,10 +136,7 @@ with tempfile.TemporaryDirectory() as directory:
     data = bytearray(saved.read_bytes())
     # Keep the v1 checksum valid so matches reaches the invalid candidate.
     struct.pack_into('<f', data, -16, float('nan'))
-    checksum = 14695981039346656037
-    for byte in data[:-8]:
-        checksum = ((checksum ^ byte) * 1099511628211) % (1 << 64)
-    struct.pack_into('<Q', data, -8, checksum)
+    seal(data)
     saved.write_bytes(data)
     assert run('session show --session floats')['total_matches'] == 2
     run('matches --session floats', 11)
@@ -262,6 +269,13 @@ with tempfile.TemporaryDirectory() as directory:
     run('session checkpoint --session dense --slot 1', 12)
     assert not Path(directory, 'yen-dense.1.yen').exists()
     print(calls,'CLI checks passed, schema validation:', bool(validator))
+
+def seal(data):
+    checksum = 14695981039346656037
+    for byte in data[:-8]:
+        checksum = ((checksum ^ byte) * 1099511628211) % (1 << 64)
+    struct.pack_into('<Q', data, -8, checksum)
+
 
 check_fixture()
 with tempfile.TemporaryDirectory() as directory:
@@ -485,5 +499,27 @@ with tempfile.TemporaryDirectory() as directory:
         for invalid in (dict(result, verdict='consistent'), dict(result, persistence='known')):
             assert not validator.is_valid(dict(schema_version=1, command='discover',
                                                ok=True, result=invalid))
+
+with tempfile.TemporaryDirectory() as directory:
+    # Exercise the guarded reader without attaching to a live process.
+    path = Path(directory, 'yen-guarded.yen')
+    header = [4, 1, 1, 0, 1, 5, 4, 0, 1, 4, 0, 1, 1, 1, 2, 0, 3]
+    data = bytearray(struct.pack('<17QiIQQIQ', *header, 8, 29, 4096, 4096, 123, 0))
+    seal(data)
+    path.write_bytes(data)
+    assert run('session show --session guarded')['guarded']
+    assert run('matches --session guarded')['matches'][0]['value']=='123'
+    for offset, fmt, value in [(40,'Q',8), (48,'Q',8), (72,'Q',1), (96,'Q',2),
+                               (136,'i',0), (136,'i',2), (136,'i',-4), (136,'i',68),
+                               (144,'Q',2**64-8)]:
+        broken = data.copy()
+        struct.pack_into('<'+fmt, broken, offset, value)
+        seal(broken)
+        path.write_bytes(broken)
+        run('session show --session guarded',11)
+    for broken in (data[:-1],data+b'x',data[:140]+bytes(4)+data[144:]):
+        path.write_bytes(broken)
+        run('matches --session guarded',11)
+    run('context --session guarded --as new --relative 8 --value 29',2)
 
 print(calls, 'checks including relationship examples passed')

@@ -135,3 +135,8 @@ means a candidate, pair or time budget stopped evaluation. A complete search
 can still be inconclusive because of partial capture, expired locations or
 missing operands. A consistent verdict concerns arithmetic only. Persistence
 is always unknown, even when only one explanation survives.
+
+Context returns the new session name, original integer type, total_matches
+of one and guarded=true. Session show also reports guarded=true for version 4.
+No match returns VALUE_MISMATCH. Multiple matches return AMBIGUOUS_TARGET.
+No failure replaces the source or an existing destination.

@@ -112,6 +112,90 @@ static bool covers(const MEMORY_BASIC_INFORMATION *info, Location loc, size_t si
            loc.address - start <= info->RegionSize - size;
 }
 
+static int check_context(HANDLE process, Location loc, const Context *guard) {
+    uint64_t address;
+    if (!yen_relative(loc, guard->relative, &address))
+        return OFFSET;
+    MEMORY_BASIC_INFORMATION info;
+    const void *p = (const void *)(uintptr_t)address;
+    if (!VirtualQueryEx(process, p, &info, sizeof info) ||
+        !covers(&info, (Location){address, loc.allocation}, 4))
+        return STALE;
+    uint32_t observed;
+    SIZE_T n = 0;
+    if (!ReadProcessMemory(process, p, &observed, sizeof observed, &n) || n != sizeof observed)
+        return INCOMPLETE;
+    return observed == guard->expected ? OK : MISMATCH;
+}
+#endif
+
+int yen_game_context(const char *name, uint64_t pid, State *state, Context guard) {
+#ifdef _WIN32
+    Header *h = &state->h;
+    if ((h->version != 2 && h->version != 3) || !yen_context_type(h) ||
+        !yen_valid_delta(guard.relative))
+        return UNSUPPORTED;
+    if (h->count != state->set.count || !h->count)
+        return SESSION;
+    if (h->count > CONTEXT_MAX)
+        return LIMIT;
+    Identity identity = h->id;
+    HANDLE process = NULL;
+    int e = open_game(name, pid, &identity, false, &process);
+    Location *locations = (Location *)state->set.bits;
+    size_t selected = SIZE_MAX;
+    for (size_t i = 0; !e && i < state->set.count; i++) {
+        Location loc = locations[i];
+        const void *p = (const void *)(uintptr_t)loc.address;
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQueryEx(process, p, &info, sizeof info) || !covers(&info, loc, 4)) {
+            e = STALE;
+            break;
+        }
+        int match = check_context(process, loc, &guard);
+        if (match == MISMATCH)
+            continue;
+        if (match) {
+            e = match;
+            break;
+        }
+        if (selected != SIZE_MAX) {
+            e = AMBIGUOUS;
+            break;
+        }
+        uint32_t value;
+        SIZE_T n = 0;
+        if (!ReadProcessMemory(process, p, &value, sizeof value, &n) || n != sizeof value)
+            e = INCOMPLETE;
+        else if (memcmp(&value, state->set.values + 4 * i, 4))
+            e = MISMATCH;
+        selected = i;
+    }
+    if (process)
+        CloseHandle(process);
+    if (e)
+        return e;
+    if (selected == SIZE_MAX)
+        return MISMATCH;
+    locations[0] = locations[selected];
+    memmove(state->set.values, state->set.values + 4 * selected, 4);
+    state->set.count = 1;
+    h->count = h->size = h->end = 1;
+    h->updated = (uint64_t)time(NULL);
+    h->hash = yen_expired_total(h);
+    h->version = 4;
+    state->guard = guard;
+    return OK;
+#else
+    (void)name;
+    (void)pid;
+    (void)state;
+    (void)guard;
+    return UNSUPPORTED;
+#endif
+}
+
+#ifdef _WIN32
 static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
     SYSTEM_INFO system;
     GetSystemInfo(&system);
@@ -360,6 +444,8 @@ int yen_game_edit(const char *name, uint64_t pid, const State *state, const byte
 #ifdef _WIN32
     if (state->h.version < 2 || state->set.count != 1 || !state->h.width || state->h.width > 8)
         return AMBIGUOUS;
+    if (state->h.version == 4)
+        return UNSUPPORTED;
     Identity identity = state->h.id;
     HANDLE process = NULL;
     int e = open_game(name, pid, &identity, !dry, &process);

@@ -20,6 +20,7 @@
         "suggest",
         "relate",
         "discover",
+        "context",
         "scan",
         "matches",
         "refine",
@@ -69,6 +70,7 @@
         "stop":{"enum":["missing_baseline","complete","need_events","candidate_limit","pair_limit","timeout"]},
         "pairs_checked":{"type":"integer","minimum":0,"maximum":65536},
         "explanations":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["earned_id","spent_id","earned","spent","validation_balance"],"properties":{"earned_id":{"type":"integer","minimum":1,"maximum":65536},"spent_id":{"type":"integer","minimum":1,"maximum":65536},"earned":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"spent":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"validation_balance":{"type":"integer","minimum":-2147483648,"maximum":2147483647}}}},
+        "guarded":{"const":true},
         "pid": {"type":"integer","minimum":1,"maximum":4294967295},
         "addressing": {"const":"absolute"},
         "value": {"type":"string"},
@@ -198,6 +200,7 @@
             "else":{"properties":{"verdict":{"const":"inconclusive"}}}
           }}}
         },
+        {"if":{"properties":{"command":{"const":"context"}}},"then":{"properties":{"result":{"required":["session","type","total_matches","guarded"],"properties":{"type":{"enum":["i32","u32"]},"total_matches":{"const":1}}}}}},
         {"if":{"properties":{"command":{"enum":["help"]}}},"then":{"properties":{"result":{"required":["usage"]}}}},
         {"if":{"properties":{"command":{"enum":["version"]}}},"then":{"properties":{"result":{"required":["version"]}}}},
         {

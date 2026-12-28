@@ -53,6 +53,7 @@ static const Command commands[] = {
     {"suggest", SESSION_OPTS " timeout "},
     {"groups", SESSION_OPTS " timeout "},
     {"forget", SESSION_OPTS},
+    {"context", SESSION_OPTS " game pid as relative value "},
     {"scan", " game " INPUT TYPE RANGE FILTER SESSION_OPTS},
     {"aob", INPUT RANGE " pattern max-pattern "},
     {"compare", INPUT TYPE RANGE FILTER " previous "},
@@ -194,7 +195,7 @@ static void capabilities(const Args *a, const char *dir) {
         ",\"restriction\":\"Only unique numeric game sessions can be edited. Known ranges are read-"
         "only\"}],\"limits\":{\"game_candidates\":%d,\"input\":%d,\"runtime\":%d,\"session_"
         "values\":%d,\"limit\":%d,"
-        "\"pattern\":%d},\"aob\":[\"DE\",\"??\",\"D?\",\"?E\"],\"session_versions\":[1,2,3],"
+        "\"pattern\":%d},\"aob\":[\"DE\",\"??\",\"D?\",\"?E\"],\"session_versions\":[1,2,3,4],"
         "\"commands\":[",
         GAME_MAX, YEN_MAX, MAX_LIVE, MAX_STATE, PAGE_MAX, YEN_PATTERN);
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++)
@@ -525,8 +526,8 @@ static int load_frame(const char *path, const char *name, size_t slot, State *st
     if (e)
         return e;
     const Header *h = &state->h;
-    if (cp->slot != slot || !equal(cp->session, name) || h->type != 4 || h->big || h->step != 4 ||
-        h->start || h->op != ANY ||
+    if (h->version == 4 || cp->slot != slot || !equal(cp->session, name) || h->type != 4 ||
+        h->big || h->step != 4 || h->start || h->op != ANY ||
         (h->version == 1 && (h->size > MAX_LIVE || h->end != 4 * h->count)) ||
         (slot == 1 && !equal(cp->event, "baseline") && !equal(cp->event, "partial")))
         return CORRUPT;
@@ -1116,6 +1117,29 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             (q->step != 1 && q->step != q->width))
             return ARGS;
     }
+    if (equal(a->cmd->name, "context")) {
+        Context guard;
+        Pattern value;
+        const char *relative = get(a, "relative");
+        uint64_t delta;
+        if (!relative || !yen_number(relative + (*relative == '-'), &delta) ||
+            delta > CONTEXT_RADIUS || !yen_parse(q->type, false, get(a, "value"), &value) ||
+            value.size != 4)
+            return ARGS;
+        guard.relative = *relative == '-' ? -(int32_t)delta : (int32_t)delta;
+        if (!yen_valid_delta(guard.relative))
+            return ARGS;
+        memcpy(&guard.expected, value.data, 4);
+        int e = yen_game_context(game, pid, &w->old, guard);
+        if (!e)
+            e = yen_store(path, &w->old, false);
+        if (!e && !a->quiet)
+            printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":1,\"guarded\":true",
+                   get(a, "as"), q->type->name);
+        return e;
+    }
+    if (refine && w->old.h.version == 4 && !equal(a->cmd->name, "health"))
+        return UNSUPPORTED;
     if (watching) {
         Observation window = {.waiting = equal(a->cmd->name, "wait")};
         if (!window_options(a, window.waiting ? "timeout" : "duration", &window))
@@ -1262,6 +1286,9 @@ static int run(const Args *a, Work *w) {
         return equal(cmd, "forget") ? forget(a, dir, name) : baseline(a, w, dir, name);
     }
     const char *branch = get(a, "as");
+    if (equal(cmd, "context") &&
+        (!branch || !yen_name(branch) || equal(name, branch) || !get(a, "game")))
+        return ARGS;
     if (equal(cmd, "fork") &&
         (!branch || !yen_name(branch) || equal(name, branch) || !get(a, "slot")))
         return ARGS;
@@ -1343,6 +1370,8 @@ static int run(const Args *a, Work *w) {
             !get(a, "pid") && !get(a, "base") && !get(a, "length") && !get(a, "timeout"))
             return health(a, w, false);
         if (show && h->version >= 2) {
+            if (!a->quiet && h->version == 4)
+                printf("\"guarded\":true,");
             if (!a->quiet)
                 printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":%" PRIu64
                        ",\"source\":\"game\",\"pid\":%" PRIu64 ",\"birth\":\"%" PRIu64

@@ -39,6 +39,13 @@ typedef struct {
 typedef struct {
     uint64_t address, allocation;
 } Location;
+enum { CONTEXT_RADIUS = 64, CONTEXT_MAX = 4096 };
+typedef struct {
+    int32_t relative;
+    uint32_t expected;
+} Context;
+bool yen_valid_delta(int32_t);
+bool yen_relative(Location, int32_t, uint64_t *);
 typedef bool (*Visitor)(void *, size_t, const byte *);
 bool yen_number(const char *, uint64_t *);
 bool yen_pattern(const char *, bool, Pattern *);

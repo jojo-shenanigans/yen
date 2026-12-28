@@ -28,6 +28,13 @@ static void test_sparse_discovery(void) {
 }
 int main(void) {
     test_sparse_discovery();
+    uint64_t neighbor;
+    assert(!yen_relative((Location){UINT64_MAX - 7, 4096}, 4, &neighbor));
+    assert(!yen_relative((Location){4096, 4096}, -4, &neighbor));
+    assert(!yen_relative((Location){4096, 4096}, INT32_MIN, &neighbor));
+    assert(!yen_relative((Location){4096, 4096}, 0, &neighbor));
+    assert(yen_relative((Location){4160, 4096}, -64, &neighbor) && neighbor == 4096);
+    assert(yen_relative((Location){4096, 4096}, 64, &neighbor) && neighbor == 4160);
     Pattern p;
     assert(yen_pattern("?? a? ?B", true, &p) && yen_match(&p, (const byte *)"x\xab\x0b", 3));
     assert(!yen_match(&p, (const byte *)"", 0));

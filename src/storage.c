@@ -183,11 +183,15 @@ static uint64_t update(uint64_t h, const byte *p, size_t n) {
     return h;
 }
 uint64_t yen_hash(const byte *p, size_t n) { return update(UINT64_C(14695981039346656037), p, n); }
+_Static_assert(sizeof(Context) == 8, "Context layout");
+static size_t guard_bytes(const Header *h) { return h->version == 4 ? sizeof(Context) : 0; }
 static size_t index_bytes(const Header *h) {
     return h->version >= 2 ? h->count * sizeof(Location) : (h->size + 7) / 8;
 }
 static uint64_t checksum(const State *s, const Checkpoint *cp) {
     uint64_t head = yen_hash((const byte *)&s->h, sizeof s->h);
+    if (s->h.version == 4)
+        head = update(head, (const byte *)&s->guard, sizeof s->guard);
     if (cp)
         head = update(head, (const byte *)cp, sizeof *cp);
     return update(update(head, s->set.bits, index_bytes(&s->h)), s->set.values,
@@ -209,6 +213,7 @@ static int store(const char *path, State *s, bool replace, const Checkpoint *cp)
     size_t bytes = s->h.count * s->h.width, bits = index_bytes(&s->h);
     bool good = (!cp || fwrite(cp, sizeof *cp, 1, f) == 1) &&
                 fwrite(&s->h, sizeof s->h, 1, f) == 1 &&
+                (s->h.version != 4 || fwrite(&s->guard, sizeof s->guard, 1, f) == 1) &&
                 (!bits || fwrite(s->set.bits, 1, bits, f) == bits) &&
                 (!bytes || fwrite(s->set.values, 1, bytes, f) == bytes) &&
                 fwrite(&check, sizeof check, 1, f) == 1;
@@ -229,9 +234,9 @@ int yen_store(const char *path, State *s, bool replace) { return store(path, s, 
 
 #define CHECKPOINT_V1 UINT64_C(0x315450434e4559)
 static bool fits_checkpoint(const Header *h) {
-    return h->count <= CHECKPOINT_COUNT &&
-           sizeof(Checkpoint) + sizeof *h + index_bytes(h) + h->count * h->width + 8 <=
-               CHECKPOINT_BYTES;
+    return h->count <= CHECKPOINT_COUNT && sizeof(Checkpoint) + sizeof *h + guard_bytes(h) +
+                                                   index_bytes(h) + h->count * h->width + 8 <=
+                                               CHECKPOINT_BYTES;
 }
 
 int yen_checkpoint(const char *path, State *s, Checkpoint *cp) {
@@ -261,7 +266,7 @@ int yen_decode_session(FILE *f, State *s, Checkpoint *cp) {
                cp->slot > CHECKPOINT_SLOTS || cp->session[48] || cp->event[48] ||
                !yen_name(cp->session) || (*cp->event && !yen_name(cp->event))))
         goto done;
-    if (fread(h, sizeof *h, 1, f) != 1 || (h->version < 1 || h->version > 3) || h->size > YEN_MAX ||
+    if (fread(h, sizeof *h, 1, f) != 1 || (h->version < 1 || h->version > 4) || h->size > YEN_MAX ||
         h->type >= 12 || !h->width || h->width > YEN_PATTERN ||
         (yen_types[h->type].size && yen_types[h->type].size != h->width) || h->start > h->end ||
         h->end > h->size || !h->step || h->step > YEN_MAX || h->big > 1 || h->op >= OP_COUNT ||
@@ -275,9 +280,13 @@ int yen_decode_session(FILE *f, State *s, Checkpoint *cp) {
         goto done;
     if (h->version == 1 && h->count > (h->end - h->start + h->step - 1) / h->step)
         goto done;
+    if (h->version == 4 &&
+        (!yen_context_type(h) || h->count != 1 || fread(&s->guard, sizeof s->guard, 1, f) != 1 ||
+         !yen_valid_delta(s->guard.relative)))
+        goto done;
     if (cp && !fits_checkpoint(h))
         goto done;
-    size_t prefix = cp ? sizeof *cp : 0;
+    size_t prefix = (cp ? sizeof *cp : 0) + guard_bytes(h);
     size_t bits = index_bytes(h), bytes = h->count * h->width;
     if (fseek(f, 0, SEEK_END) || ftell(f) != (long)(prefix + sizeof *h + bits + bytes + 8) ||
         fseek(f, (long)(prefix + sizeof *h), SEEK_SET))
@@ -300,6 +309,9 @@ int yen_decode_session(FILE *f, State *s, Checkpoint *cp) {
                 (i && loc[i - 1].address >= loc[i].address))
                 goto done;
         }
+        uint64_t address;
+        if (h->version == 4 && !yen_relative(loc[0], s->guard.relative, &address))
+            goto done;
         s->set.count = h->count;
         status = OK;
         goto done;

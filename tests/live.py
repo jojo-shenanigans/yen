@@ -265,9 +265,30 @@ with tempfile.TemporaryDirectory() as directory:
         probe(change, duplicates, 16)
         assert field(0) == field(4088) == 314159265
         assert field(4092) > tick
+        context = "context --as selected --relative 8 --value 29"
+        selected = [*target, "--session", "selected"]
+        original = Path(directory, "yen-duplicates.yen").read_bytes()
+        for args, code in (("12 --value 71",16), ("8 --value 28",6), ("-4 --value 17",5),
+                           ("0 --value 29",2), ("3 --value 29",2), ("68 --value 29",2),
+                           ("18446744073709551616 --value 29",2), ("8 --value 4294967296",2)):
+            probe("context --as selected --relative "+args, duplicates, code)
+            assert not Path(directory, "yen-selected.yen").exists()
+        for flag in ("--offset 0", "--base 0", "--type u64", "--width 8", "--slot 1"):
+            probe(context+" "+flag, duplicates, 2)
+        result = probe(context,duplicates)
+        assert result == dict(session="selected",type="u32",total_matches=1,guarded=True)
+        probe(context, duplicates, 7)
+        assert Path(directory, "yen-duplicates.yen").read_bytes() == original
+        assert check("session show --session selected", [])["guarded"]
+        row = check("matches --session selected", [])["matches"][0]
+        assert int(row["offset"],16) == int(region[5],16)+4088
+        probe("refine --unchanged",selected,9)
+        check("session checkpoint --session selected --slot 1", [])
+        probe("session fork --slot 1 --as bypass",selected,9)
         Path(directory, "replace.fixture").touch()
         replacement = child.stdout.readline().strip()
         assert replacement and int(replacement, 16) != int(region[5], 16)
+        probe(context.replace("selected","stale"), duplicates, 13)
         expired = check("refine --unchanged", duplicates)
         assert expired["total_matches"] == 0 and expired["invalidated_candidates"] == 2
         region[5] = replacement
