@@ -200,9 +200,16 @@ typedef struct {
     double start;
 } Work;
 static double now(void) {
+#ifdef _WIN32
+    LARGE_INTEGER ticks, frequency;
+    QueryPerformanceCounter(&ticks);
+    QueryPerformanceFrequency(&frequency);
+    return (double)ticks.QuadPart * 1000 / (double)frequency.QuadPart;
+#else
     struct timespec t = {0};
-    timespec_get(&t, TIME_UTC);
+    clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6;
+#endif
 }
 static bool collect(void *ctx, size_t i, const byte *p) {
     Work *w = ctx;
@@ -215,12 +222,13 @@ static bool collect(void *ctx, size_t i, const byte *p) {
     return true;
 }
 static void page(const Work *w, size_t total) {
-    printf("\"type\":\"%s\",\"total_matches\":%zu,\"returned_matches\":%zu,\"complete\":true,"
+    printf("\"type\":\"%s\",\"total_matches\":%" PRIu64 ",\"returned_matches\":%" PRIu64
+           ",\"complete\":true,"
            "\"truncated\":%s,\"matches\":[",
-           w->q.type->name, total, w->used, total > w->used ? "true" : "false");
+           w->q.type->name, (uint64_t)total, (uint64_t)w->used, total > w->used ? "true" : "false");
     for (size_t i = 0; i < w->used; i++)
-        printf("%s{\"offset\":\"0x%zx\",\"value\":\"%s\"}", i ? "," : "", w->rows[i].offset,
-               w->rows[i].text);
+        printf("%s{\"offset\":\"0x%" PRIx64 "\",\"value\":\"%s\"}", i ? "," : "",
+               (uint64_t)w->rows[i].offset, w->rows[i].text);
     printf("]");
 }
 static int acquire(const Args *a, Source *s, const Identity *expected) {
@@ -311,7 +319,7 @@ static int edit(const Args *a, Work *w) {
         }
     }
     if (!a->quiet) {
-        printf("\"offset\":\"0x%zx\",\"type\":\"%s\",\"value\":\"%s\"", (size_t)offset,
+        printf("\"offset\":\"0x%" PRIx64 "\",\"type\":\"%s\",\"value\":\"%s\"", offset,
                q->type->name, read ? before : after);
         if (!read)
             printf(",\"original\":\"%s\",\"verified\":%s", before,
@@ -539,12 +547,13 @@ static int run(const Args *a, Work *w) {
         q->step = h->step;
         if (show) {
             if (!a->quiet)
-                printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":%zu,\"source\":\"%s\","
+                printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":%" PRIu64
+                       ",\"source\":\"%s\","
                        "\"fingerprint\":\"%016" PRIx64 "\",\"created\":%" PRIu64
-                       ",\"updated\":%" PRIu64
-                       ",\"op\":\"%s\",\"align\":%zu,\"start\":%zu,\"end\":%zu",
-                       name, q->type->name, w->old.set.count, h->id.pid ? "runtime" : "dump",
-                       h->hash, h->created, h->updated, yen_ops[h->op], q->step, q->start, q->end);
+                       ",\"updated\":%" PRIu64 ",\"op\":\"%s\",\"align\":%" PRIu64
+                       ",\"start\":%" PRIu64 ",\"end\":%" PRIu64,
+                       name, q->type->name, h->count, h->id.pid ? "runtime" : "dump", h->hash,
+                       h->created, h->updated, yen_ops[h->op], h->step, h->start, h->end);
             return OK;
         }
         if (matches) {
@@ -565,10 +574,10 @@ static int run(const Args *a, Work *w) {
         return STALE;
     if (equal(cmd, "inspect")) {
         if (!a->quiet)
-            printf("\"kind\":\"%s\",\"size\":%zu,\"fingerprint\":\"%016" PRIx64
+            printf("\"kind\":\"%s\",\"size\":%" PRIu64 ",\"fingerprint\":\"%016" PRIx64
                    "\",\"readable\":true,\"writable\":false,\"snapshot\":true,\"birth\":\"%" PRIu64
                    "\"",
-                   s->id.pid ? "runtime" : "dump", s->size, yen_hash(s->data, s->size),
+                   s->id.pid ? "runtime" : "dump", (uint64_t)s->size, yen_hash(s->data, s->size),
                    s->id.birth);
         return OK;
     }
@@ -578,7 +587,7 @@ static int run(const Args *a, Work *w) {
         if ((e = yen_save(get(a, "output"), s)))
             return e;
         if (!a->quiet)
-            printf("\"verified\":true,\"size\":%zu", s->size);
+            printf("\"verified\":true,\"size\":%" PRIu64, (uint64_t)s->size);
         return OK;
     }
     if (!refine && !equal(cmd, "aob") && (e = type_options(a, q)))
