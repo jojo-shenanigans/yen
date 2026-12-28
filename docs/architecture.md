@@ -66,3 +66,11 @@ source identity, type and layout, then checks for a subset of the original
 offsets or address and allocation pairs. It counts expired locations by the
 counter delta. Remaining losses were filtered. It cannot identify which lost
 address expired or detect reuse at the same address and allocation base.
+
+## Derived balance fixture
+
+The offline test harness in tests/balance.py generates shuffled snapshots privately.
+Only the reported action, amount and displayed balance belong in the agent request.
+Replay 33 → 23 → 8, refresh, then earn 34 to reach 42. Generate the final purchase
+only during validation. The evaluator checks direct, mirrored, noisy, collection
+and unavailable variants independently of the agent.

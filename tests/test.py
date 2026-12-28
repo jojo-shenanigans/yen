@@ -1,4 +1,5 @@
 """Exercise the installed command contract in a fresh, private directory."""
+from balance import check_fixture
 from version import version
 import json
 import os
@@ -55,6 +56,7 @@ def run(args, status=0):
     return doc.get('result')
 
 
+check_fixture()
 with tempfile.TemporaryDirectory() as directory:
     subprocess.run([*launcher, sandbox], cwd=directory, check=True, timeout=45)
     assert Path(directory, 'initial.bin').read_bytes() == Path(directory, 'reset.bin').read_bytes()
@@ -261,6 +263,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert not Path(directory, 'yen-dense.1.yen').exists()
     print(calls,'CLI checks passed, schema validation:', bool(validator))
 
+check_fixture()
 with tempfile.TemporaryDirectory() as directory:
     subprocess.run([*launcher, sandbox], cwd=directory, check=True, timeout=45)
     workflow = (root/'skills/yen/references/workflows.md').read_text()
