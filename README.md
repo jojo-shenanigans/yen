@@ -60,17 +60,17 @@ cmake --build build-win --parallel
 
 ## Install from a release
 
-Look for **v0.3.0** on [Releases](https://github.com/jojo-shenanigans/yen/releases). If it isn't listed yet, build from source above.
+Look for **v0.3.1** on [Releases](https://github.com/jojo-shenanigans/yen/releases). If it isn't listed yet, build from source above.
 
-Download both ZIPs and `yen-0.3.0-checksums.txt` into an empty directory. Verify the manifest and both archives before extracting them.
+Download both ZIPs and `yen-0.3.1-checksums.txt` into an empty directory. Verify the manifest and both archives before extracting them.
 
 ```sh
-gh attestation verify yen-0.3.0-checksums.txt --repo jojo-shenanigans/yen --signer-workflow jojo-shenanigans/yen/.github/workflows/release.yml
-sha256sum -c yen-0.3.0-checksums.txt
+gh attestation verify yen-0.3.1-checksums.txt --repo jojo-shenanigans/yen --signer-workflow jojo-shenanigans/yen/.github/workflows/release.yml
+sha256sum -c yen-0.3.1-checksums.txt
 ```
 
-- **yen-0.3.0-windows-x64.zip** includes the CLI, docs and skill. Extract it and run `./yen.exe doctor --json` in Windows or `wine yen.exe doctor --json` in the game's prefix. Build from source for the sandbox.
-- **yen-0.3.0-skill.zip** contains the standalone `yen/` folder. Use it in place of `skills/yen` below. The skill needs the CLI.
+- **yen-0.3.1-windows-x64.zip** includes the CLI, docs and skill. Extract it and run `./yen.exe doctor --json` in Windows or `wine yen.exe doctor --json` in the game's prefix. Build from source for the sandbox.
+- **yen-0.3.1-skill.zip** contains the standalone `yen/` folder. Use it in place of `skills/yen` below. The skill needs the CLI.
 
 ## Agents and scripts
 
