@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 launcher = sys.argv[1:-2]
 yen, sandbox = sys.argv[-2:]
@@ -27,16 +28,40 @@ with tempfile.TemporaryDirectory() as directory:
         return data.get("result")
 
     child, source = start(directory)
+    game = ["--game", "yen-sandbox.exe", "--session", "health"]
+    first = check("scan --type i32 --value 100 --limit 0", game)
+    assert first["total_matches"] >= 2
+    check("write --expect 100 --value 90", game, 16)
+    check("write --expect 100 --value 90 --offset 256", game, 2)
+    check("scan --type bytes --value AA", ["--game", "yen-sandbox.exe", "--session", "bad"], 2)
+    assert check("session show --session health", [])["source"] == "game"
     assert check("inspect", source)["birth"] != "0"
     assert check("read --type i32 --offset 260", source)["value"] == "100"
     assert check("scan --session live --type i32 --unknown --align 4 --limit 0", source)["total_matches"] == 128
     check("refine --session live --changed", [*source[:-1], "511"], 13)
-    time.sleep(1.2)
+    Path(directory, "damage.fixture").touch()
+    time.sleep(0.25)
+    narrowed = check("refine --decreased", game)
+    assert narrowed["total_matches"] == 1 and narrowed["matches"][0]["value"] == "75"
+    assert check("matches --session health", [])["matches"] == narrowed["matches"]
+    check("write --expect 74 --value 90", game, 6)
+    assert not check("write --expect 75 --value 90 --dry-run", game)["verified"]
+    assert check("read --type i32 --offset 256", source)["value"] == "75"
+    assert check("write --expect 75 --value 90", game)["verified"]
+    assert check("read --type i32 --offset 256", source)["value"] == "90"
+    check("write --expect 75 --value 90", game, 6)
+    check("restore --expect 91", game, 6)
+    assert check("restore --expect 90", game)["verified"]
+    assert check("read --type i32 --offset 256", source)["value"] == "75"
     check("refine --session live --unchanged --limit 0", source)
     assert check("aob --pattern DE", source)["total_matches"] == 1
     check("snapshot --output live.bin", source)
+    Path(directory, "stop.fixture").touch()
     child.wait(timeout=90)
+    Path(directory, "stop.fixture").unlink()
     check("inspect", source, 3)
     other, restarted = start(directory)
     check("refine --session live --changed", restarted, 13)
+    check("write --expect 75 --value 90", game, 13)
+    Path(directory, "stop.fixture").touch()
     other.wait(timeout=90)

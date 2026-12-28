@@ -15,9 +15,15 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "live")) {
         printf("%lu 0x%llx\n", GetCurrentProcessId(), (unsigned long long)(uintptr_t)data);
         fflush(stdout);
-        for (int i = 0; i < 20; i++) {
-            Sleep(1000);
-            *(volatile unsigned char *)(data + 256) = 75;
+        int damaged = 0;
+        for (int i = 0; i < 1200; i++) {
+            Sleep(50);
+            if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
+                break;
+            if (!damaged && GetFileAttributesA("damage.fixture") != INVALID_FILE_ATTRIBUTES) {
+                *(volatile unsigned char *)(data + 256) = 75;
+                damaged = 1;
+            }
         }
         return 0;
     }

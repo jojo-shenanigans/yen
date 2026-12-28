@@ -39,7 +39,7 @@ def run(args, status=0):
 with tempfile.TemporaryDirectory() as directory:
     subprocess.run([*launcher, sandbox], cwd=directory, check=True, timeout=45)
     assert Path(directory, 'initial.bin').read_bytes() == Path(directory, 'reset.bin').read_bytes()
-    assert run('version')['version'] == '0.1.0'
+    assert run('version')['version'] == '0.2.0'
     caps = run('capabilities')
     assert run('doctor')['cwd']
     for command in caps['commands']:
@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as directory:
     run('scan --input initial.bin --type u8 --unknown --session ../bad', 2)
     run('scan --input initial.bin --type u8 --unknown --limit 1001', 2)
     if caps['platform'] != 'windows':
+        run('scan --game yen-sandbox.exe --session test --type i32 --value 100', 9)
         run('inspect --source runtime --pid 1 --base 0 --length 8', 9)
     original = Path(directory, 'initial.bin').read_bytes()
     Path(directory, 'á b.bin').write_bytes(original)

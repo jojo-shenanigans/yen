@@ -1,0 +1,276 @@
+#include "storage.h"
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+
+#include <tlhelp32.h>
+
+enum { CHUNK = 1048576 };
+typedef struct {
+    State *state;
+    size_t capacity, width;
+    uint64_t base, allocation;
+    bool (*cancel)(void *);
+    void *context;
+} Batch;
+
+static bool cancelled(void *ctx) {
+    Batch *batch = ctx;
+    return batch->cancel && batch->cancel(batch->context);
+}
+
+static bool append(void *ctx, size_t index, const byte *data) {
+    Batch *batch = ctx;
+    Candidates *set = &batch->state->set;
+    if (set->count == batch->capacity) {
+        if (batch->capacity >= GAME_MAX)
+            return false;
+        size_t capacity = batch->capacity ? batch->capacity * 2 : 256;
+        byte *index_data = realloc(set->bits, capacity * sizeof(Location));
+        if (!index_data)
+            return false;
+        set->bits = index_data;
+        byte *values = realloc(set->values, capacity * batch->width);
+        if (!values)
+            return false;
+        set->values = values;
+        batch->capacity = capacity;
+    }
+    Location *locations = (Location *)set->bits;
+    locations[set->count] = (Location){batch->base + index, batch->allocation};
+    memcpy(set->values + set->count * batch->width, data, batch->width);
+    set->count++;
+    return true;
+}
+
+static int open_game(const char *name, uint64_t pid, Identity *identity, bool write, HANDLE *out) {
+    wchar_t exe[MAX_PATH], path[32768];
+    size_t length = strlen(name);
+    if (length <= 4 || pid > UINT32_MAX || strpbrk(name, "/\\:") ||
+        _stricmp(name + length - 4, ".exe") ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, exe, MAX_PATH))
+        return ARGS;
+    HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (list == INVALID_HANDLE_VALUE)
+        return UNAVAILABLE;
+    DWORD found = 0;
+    PROCESSENTRY32W entry = {0};
+    entry.dwSize = sizeof entry;
+    for (BOOL ok = Process32FirstW(list, &entry); ok; ok = Process32NextW(list, &entry)) {
+        if ((pid && entry.th32ProcessID != pid) || _wcsicmp(exe, entry.szExeFile))
+            continue;
+        if (found) {
+            CloseHandle(list);
+            return AMBIGUOUS;
+        }
+        found = entry.th32ProcessID;
+    }
+    DWORD last = GetLastError();
+    CloseHandle(list);
+    if (!found || last != ERROR_NO_MORE_FILES || found == GetCurrentProcessId())
+        return UNAVAILABLE;
+    if (identity->pid && identity->pid != found)
+        return STALE;
+    DWORD rights = PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
+    if (write)
+        rights |= PROCESS_VM_WRITE | PROCESS_VM_OPERATION;
+    HANDLE process = OpenProcess(rights, FALSE, found);
+    if (!process)
+        return GetLastError() == ERROR_ACCESS_DENIED ? DENIED : UNAVAILABLE;
+    *out = process;
+    FILETIME creation, exit_time, kernel, user;
+    DWORD n = 32768;
+    if (!QueryFullProcessImageNameW(process, 0, path, &n) ||
+        !GetProcessTimes(process, &creation, &exit_time, &kernel, &user))
+        return UNAVAILABLE;
+    const wchar_t *file = wcsrchr(path, L'\\');
+    if (!file || _wcsicmp(exe, file + 1))
+        return STALE;
+    uint64_t birth = ((uint64_t)creation.dwHighDateTime << 32) | creation.dwLowDateTime;
+    uint64_t image = yen_hash((const byte *)path, n * sizeof(wchar_t));
+    if (!birth)
+        return UNSUPPORTED;
+    if (identity->pid && (birth != identity->birth || image != identity->base))
+        return STALE;
+    *identity = (Identity){found, image, 0, birth};
+    return OK;
+}
+
+static bool eligible(const MEMORY_BASIC_INFORMATION *info) {
+    return info->State == MEM_COMMIT && info->Type == MEM_PRIVATE &&
+           info->Protect == PAGE_READWRITE &&
+           !(info->AllocationProtect &
+             (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
+}
+
+static bool covers(const MEMORY_BASIC_INFORMATION *info, Location loc, size_t size) {
+    uintptr_t start = (uintptr_t)info->BaseAddress;
+    return eligible(info) && loc.allocation == (uintptr_t)info->AllocationBase &&
+           loc.address >= start && size <= info->RegionSize &&
+           loc.address - start <= info->RegionSize - size;
+}
+
+static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    uintptr_t cursor = (uintptr_t)system.lpMinimumApplicationAddress;
+    uintptr_t end = (uintptr_t)system.lpMaximumApplicationAddress;
+    q.cancel = cancelled;
+    while (cursor < end) {
+        MEMORY_BASIC_INFORMATION info;
+        if (cancelled(batch))
+            return TIMEOUT;
+        if (!VirtualQueryEx(process, (void *)cursor, &info, sizeof info)) {
+            if (GetLastError() == ERROR_INVALID_PARAMETER)
+                break;
+            return INCOMPLETE;
+        }
+        uintptr_t base = (uintptr_t)info.BaseAddress;
+        if (info.RegionSize > UINTPTR_MAX - base || base + info.RegionSize <= cursor)
+            return INCOMPLETE;
+        cursor = base + info.RegionSize;
+        if (!eligible(&info))
+            continue;
+        batch->allocation = (uintptr_t)info.AllocationBase;
+        for (size_t offset = 0; offset < info.RegionSize;) {
+            size_t remaining = info.RegionSize - offset;
+            size_t size = remaining > CHUNK ? CHUNK : remaining;
+            batch->base = base + offset;
+            SIZE_T got = 0;
+            if (!ReadProcessMemory(process, (const void *)(uintptr_t)batch->base, buffer, size,
+                                   &got) ||
+                got != size)
+                return INCOMPLETE;
+            q.start = 0;
+            q.end = size;
+            Candidates hits = {0};
+            if (!yen_scan(&q, (Buffer){buffer, size}, NULL, &hits, append, batch))
+                return cancelled(batch) ? TIMEOUT : LIMIT;
+            if (size == remaining)
+                break;
+            // Leave incomplete fields for the next chunk when scanning unaligned values.
+            offset += size - (q.width - q.step);
+        }
+    }
+    DWORD code;
+    return GetExitCodeProcess(process, &code) && code == STILL_ACTIVE ? OK : UNAVAILABLE;
+}
+
+static int narrow(HANDLE process, const Query *q, const State *old, Batch *batch, byte *buffer) {
+    const Location *locations = (const Location *)old->set.bits;
+    uint64_t end = 0;
+    for (size_t i = 0; i < old->set.count; i++) {
+        Location loc = locations[i];
+        if (!(i % 4096) && cancelled(batch))
+            return TIMEOUT;
+        if (loc.address + q->width > end || loc.allocation != batch->allocation) {
+            MEMORY_BASIC_INFORMATION info;
+            const void *address = (const void *)(uintptr_t)loc.address;
+            if (!VirtualQueryEx(process, address, &info, sizeof info) ||
+                !covers(&info, loc, q->width))
+                return STALE;
+            size_t size = info.RegionSize - (loc.address - (uintptr_t)info.BaseAddress);
+            if (size > CHUNK)
+                size = CHUNK;
+            SIZE_T got = 0;
+            if (!ReadProcessMemory(process, address, buffer, size, &got) || got != size)
+                return INCOMPLETE;
+            batch->base = loc.address;
+            batch->allocation = loc.allocation;
+            end = loc.address + size;
+        }
+        size_t index = loc.address - batch->base;
+        if (yen_compare(q, buffer + index, old->set.values + i * q->width) &&
+            !append(batch, index, buffer + index))
+            return LIMIT;
+    }
+    return OK;
+}
+#endif
+
+int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *next, void *ctx) {
+#ifdef _WIN32
+    Identity identity = {0};
+    if (old)
+        identity = old->h.id;
+    HANDLE process = NULL;
+    int e = open_game(name, pid, &identity, false, &process);
+    if (!e) {
+        byte *buffer = malloc(CHUNK);
+        Batch batch = {next, 0, q->width, 0, 0, q->cancel, ctx};
+        if (!buffer)
+            e = LIMIT;
+        else
+            e = old ? narrow(process, q, old, &batch, buffer)
+                    : initial(process, *q, &batch, buffer);
+        free(buffer);
+    }
+    if (process)
+        CloseHandle(process);
+    if (e)
+        return e;
+    uint64_t stamp = (uint64_t)time(NULL), count = next->set.count;
+    next->h = (Header){2,        old ? old->h.created : stamp,
+                       stamp,    identity.base,
+                       count,    (uint64_t)(q->type - yen_types),
+                       q->width, 0,
+                       count,    q->step,
+                       0,        q->op,
+                       count,    identity};
+    return OK;
+#else
+    (void)name;
+    (void)pid;
+    (void)q;
+    (void)old;
+    (void)next;
+    (void)ctx;
+    return UNSUPPORTED;
+#endif
+}
+
+int yen_game_edit(const char *name, uint64_t pid, const State *state, const byte *expected,
+                  const byte *replacement, bool dry) {
+#ifdef _WIN32
+    if (state->h.version != 2 || state->set.count != 1 || !state->h.width || state->h.width > 8)
+        return AMBIGUOUS;
+    Identity identity = state->h.id;
+    HANDLE process = NULL;
+    int e = open_game(name, pid, &identity, !dry, &process);
+    if (!e) {
+        Location loc;
+        memcpy(&loc, state->set.bits, sizeof loc);
+        void *address = (void *)(uintptr_t)loc.address;
+        MEMORY_BASIC_INFORMATION info;
+        SIZE_T n = 0;
+        byte value[8];
+        size_t width = state->h.width;
+        if (!VirtualQueryEx(process, address, &info, sizeof info) || !covers(&info, loc, width))
+            e = STALE;
+        else if (!ReadProcessMemory(process, address, value, width, &n) || n != width)
+            e = UNAVAILABLE;
+        else if (memcmp(value, expected, width))
+            e = MISMATCH;
+        else if (!dry) {
+            if (!WriteProcessMemory(process, address, replacement, width, &n) || n != width)
+                e = INCOMPLETE;
+            else if (!ReadProcessMemory(process, address, value, width, &n) || n != width ||
+                     memcmp(value, replacement, width))
+                e = VERIFY;
+        }
+    }
+    if (process)
+        CloseHandle(process);
+    return e;
+#else
+    (void)name;
+    (void)pid;
+    (void)state;
+    (void)expected;
+    (void)replacement;
+    (void)dry;
+    return UNSUPPORTED;
+#endif
+}

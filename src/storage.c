@@ -177,10 +177,13 @@ static uint64_t update(uint64_t h, const byte *p, size_t n) {
     return h;
 }
 uint64_t yen_hash(const byte *p, size_t n) { return update(UINT64_C(14695981039346656037), p, n); }
-static size_t bitmap(const Header *h) { return (h->size + 7) / 8; }
+static size_t index_bytes(const Header *h) {
+    return h->version == 2 ? h->count * sizeof(Location) : (h->size + 7) / 8;
+}
 static uint64_t checksum(const State *s) {
-    return update(update(yen_hash((const byte *)&s->h, sizeof s->h), s->set.bits, bitmap(&s->h)),
-                  s->set.values, s->h.count * s->h.width);
+    return update(
+        update(yen_hash((const byte *)&s->h, sizeof s->h), s->set.bits, index_bytes(&s->h)),
+        s->set.values, s->h.count * s->h.width);
 }
 bool yen_name(const char *name) {
     return *name && strlen(name) <= 48 &&
@@ -195,9 +198,10 @@ int yen_store(const char *path, State *s, bool replace) {
     if (!f)
         return failure();
     uint64_t check = checksum(s);
-    size_t bytes = s->h.count * s->h.width, bits = bitmap(&s->h);
-    bool good = fwrite(&s->h, sizeof s->h, 1, f) == 1 && fwrite(s->set.bits, 1, bits, f) == bits &&
-                fwrite(s->set.values, 1, bytes, f) == bytes &&
+    size_t bytes = s->h.count * s->h.width, bits = index_bytes(&s->h);
+    bool good = fwrite(&s->h, sizeof s->h, 1, f) == 1 &&
+                (!bits || fwrite(s->set.bits, 1, bits, f) == bits) &&
+                (!bytes || fwrite(s->set.values, 1, bytes, f) == bytes) &&
                 fwrite(&check, sizeof check, 1, f) == 1;
     if (fclose(f) || !good) {
         remove(temp);
@@ -218,13 +222,19 @@ int yen_fetch(const char *path, State *s) {
         return SESSION;
     Header *h = &s->h;
     int status = CORRUPT;
-    if (fread(h, sizeof *h, 1, f) != 1 || h->version != 1 || h->size > YEN_MAX || h->type >= 12 ||
-        !h->width || h->width > YEN_PATTERN ||
+    if (fread(h, sizeof *h, 1, f) != 1 || (h->version != 1 && h->version != 2) ||
+        h->size > YEN_MAX || h->type >= 12 || !h->width || h->width > YEN_PATTERN ||
         (yen_types[h->type].size && yen_types[h->type].size != h->width) || h->start > h->end ||
         h->end > h->size || !h->step || h->step > YEN_MAX || h->big > 1 || h->op >= OP_COUNT ||
         h->count > MAX_STATE / h->width)
         goto done;
-    size_t bits = bitmap(h), bytes = h->count * h->width;
+    if (h->version == 2 &&
+        ((yen_types[h->type].kind == RAW || yen_types[h->type].kind == YEN_BOOLEAN) ||
+         (h->step != 1 && h->step != h->width) || h->count > GAME_MAX || !h->id.pid ||
+         !h->id.birth || h->id.length || h->big || h->start || h->size != h->count ||
+         h->end != h->count))
+        goto done;
+    size_t bits = index_bytes(h), bytes = h->count * h->width;
     if (fseek(f, 0, SEEK_END) || ftell(f) != (long)(sizeof *h + bits + bytes + 8) ||
         fseek(f, (long)sizeof *h, SEEK_SET))
         goto done;
@@ -238,6 +248,18 @@ int yen_fetch(const char *path, State *s) {
     if (fread(s->set.bits, 1, bits, f) != bits || fread(s->set.values, 1, bytes, f) != bytes ||
         fread(&check, 8, 1, f) != 1 || check != checksum(s))
         goto done;
+    if (h->version == 2) {
+        const Location *loc = (const Location *)s->set.bits;
+        for (size_t i = 0; i < h->count; i++) {
+            if (!loc[i].allocation || loc[i].address < loc[i].allocation ||
+                loc[i].address > UINTPTR_MAX - h->width || loc[i].address % h->step ||
+                (i && loc[i - 1].address >= loc[i].address))
+                goto done;
+        }
+        s->set.count = h->count;
+        status = OK;
+        goto done;
+    }
     for (size_t i = 0; i < bits; i++)
         if (s->set.bits[i]) {
             for (size_t j = i * 8; j < i * 8 + 8; j++)

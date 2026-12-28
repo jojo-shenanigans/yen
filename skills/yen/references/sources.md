@@ -2,4 +2,15 @@
 
 Use --input for a local raw file. Sessions pair equal-length observations by relative offset. Confirm common layout and provenance independently. Fingerprints detect accidental differences only.
 
-For an authorized Windows debugging session, obtain a known private data range and PID directly from the developer or controlled test application. Replace --input with --source runtime --pid PID --base ADDRESS --length BYTES. Confirm the process and birth time with inspect before scanning. Use relative offsets. A range may change during capture. A session rejects a different instance, range or source category. Use snapshot to save the authorized range only when permitted. All writes require dump files and fresh local output paths.
+For an authorized Windows debugging session, obtain a known private data range and PID directly from the developer or controlled test application. Replace --input with --source runtime --pid PID --base ADDRESS --length BYTES. Confirm the process and birth time with inspect before scanning. Use relative offsets. A range may change during capture. A session rejects a different instance, range or source category. Use snapshot to save the authorized range only when permitted. Known ranges are read-only.
+
+## Named offline game
+
+Confirm explicit permission, the intended game's executable name, and the bottle. Require game_scan and conditional_game_edit on the runtime capability. Use a private session directory and trusted state only. Avoid protected, networked and multiplayer targets. Never guess the process or change permissions.
+
+1. Use scan --game Game.exe --session hp --type i32 --value 100 --json with the observed initial value. Add --pid for multiple instances. No address, base or length is needed. Substitute the actual executable name in every operation.
+2. Change the value in the game. Use refine --game Game.exe --session hp --value 75 --json or --decreased if the new value is unknown. Repeat until total_matches is exactly one. Confirm it changes consistently with the intended game field. Stop on zero, ambiguity or uncertainty. The session holds saved observations.
+3. For an explicitly requested change, run write --game Game.exe --session hp --expect 75 --value 90 --dry-run --json. Require success, then repeat without --dry-run. Require verified=true and check the displayed game value. The read-back is immediate and the game can overwrite the field afterward.
+4. To undo, use restore --game Game.exe --session hp --expect 90 --json before refining or deleting the session. This restores the last observed value (75). Never substitute another session or retry a mismatch automatically.
+
+Only little-endian integers and floats in private writable data qualify. Default stride equals the type width. Use --align 1 for packed fields. Scans stop at 4,194,304 candidates. Choose an exact value for large games. Unknown scans can exceed this limit. A disappearing allocation or new process requires a fresh scan.

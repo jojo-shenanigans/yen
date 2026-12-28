@@ -5,10 +5,19 @@ src/main.c parses allowlisted options, dispatches operations, formats results an
 | Source | Read and compare | Persist | Edit |
 |---|---|---|---|
 | Raw dump or snapshot | Up to 1 GiB, relative offsets | Snapshot and session | Conditional new file |
-| Windows runtime | One explicit range up to 16 MiB | Snapshot and identity-bound session | Unsupported |
+| Named offline game | Numeric search across private writable data | Sparse session | One verified candidate |
+| Windows runtime range | One explicit range up to 16 MiB | Snapshot and identity-bound session | Unsupported |
 | Owned test buffer | Core tests only | Caller-managed | Caller-managed |
 
-Windows uses [ReadProcessMemory](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-readprocessmemory) with query and read access, [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex) and process creation time. Only committed private PAGE_READONLY or PAGE_READWRITE data in a single region qualifies. Concurrent target changes are possible. There is no suspend, injection, process discovery, executable patching or write handle. Only the controlled test application is used in integration tests.
+Windows uses [ReadProcessMemory](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-readprocessmemory) with query and read access, [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex) and process creation time. Only committed private PAGE_READONLY or PAGE_READWRITE data in a single region qualifies. Concurrent target changes are possible. The explicit range interface only reads. The named game workflow is described below. Only the controlled test application is used in integration tests.
+
+## Named game sessions
+
+src/game.c resolves the exact executable basename in the current Windows environment. An optional PID disambiguates duplicates. The opened image name, path fingerprint, PID and creation time bind subsequent observations. The first scan visits committed private PAGE_READWRITE data, excludes executable allocations, and scans 1 MiB chunks with overlap for unaligned fields. Only the requested field width or a one-byte stride is supported. Refinement reads candidates in address order, revalidates their allocation and uses the core comparator. If a candidate disappears, restart the search. A changing target does not provide an atomic snapshot.
+
+Version 2 uses the same header and checksum as version 1. The base field and hash store the image path fingerprint, length is zero, size and end equal the candidate count, and start is zero. Sorted pairs of absolute address and allocation base (two uint64 fields each) replace the bitmap. Packed values follow. The 4,194,304 candidate limit applies before saving. A broad unknown scan can exceed this limit. Session checksums cannot authenticate a file. Use only private state created in the current workflow.
+
+The session preserves the latest scan or refinement, including the pre-edit value. A write requires exactly one candidate, matching session and live bytes, and revalidation of the same private writable allocation. Restore requires the current expected value and reuses the saved bytes. Only real edits request the additional rights required by [WriteProcessMemory](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-writeprocessmemory). The tool never changes protection, suspends the game or injects code. Every successful real edit includes immediate read-back.
 
 ## Types and patterns
 

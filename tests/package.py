@@ -6,7 +6,7 @@ from pathlib import Path
 
 exe = Path(sys.argv[1])
 assert exe.name == 'yen.exe' and exe.read_bytes()[:2] == b'MZ'
-prefix = Path('dist/yen-0.1.0')
+prefix = Path('dist/yen-0.2.0')
 prefix.parent.mkdir(exist_ok=True)
 checksums = []
 for label, files in [('windows-x64', [exe, Path('LICENSE'), Path('README.md')]),

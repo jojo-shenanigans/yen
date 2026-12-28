@@ -8,12 +8,12 @@
 | Windows x64 native | Verified working for files and controlled runtime | [Prior native test](https://github.com/jojo-shenanigans/yen/actions/runs/52212197534/job/161458556580) |
 | Linux x64 native | Verified working for files | [Linux tests](https://github.com/jojo-shenanigans/yen/actions/runs/52212197534/job/161458556506) |
 | Wine | See the current validation run | MinGW-w64 cross-build and controlled runtime tests |
-| Live writes | Unsupported | No process write rights |
+| Named game edits | Verified working in CrossOver Preview with yen-sandbox | 100 → 75 → 90 → 75, stale restart rejected |
 
-All hosted builds and packaging run on Linux. Native Windows results above are historical. The local Windows package was built from the repository root with Zig 0.14.1 as a C cross-compiler. Use an empty build-win directory. Build the sandbox separately by replacing the three source paths with tests/sandbox.c and the output with build-win/yen-sandbox.exe.
+All hosted builds and packaging run on Linux. Native Windows results above are historical. Use the Linux MinGW-w64 build in the README for current packages. The following is an alternative Linux cross-build with Zig as a C compiler. Use an empty build-win directory. Build the sandbox separately by replacing the three source paths with tests/sandbox.c and the output with build-win/yen-sandbox.exe.
 
 ```sh
-zig cc -target x86_64-windows-gnu -std=c17 -O2 -s -Wall -Wextra -Werror src/core.c src/main.c src/storage.c -o build-win/yen.exe
+zig cc -target x86_64-windows-gnu -std=c17 -O2 -s -Wall -Wextra -Werror src/core.c src/main.c src/storage.c src/game.c -o build-win/yen.exe
 python3 tests/package.py build-win/yen.exe
 ```
 
@@ -27,6 +27,6 @@ python3 tests/test.py "$CX_WINE" --bottle "$BOTTLE" "$PWD/build-win/yen.exe" "$P
 python3 tests/live.py "$CX_WINE" --bottle "$BOTTLE" "$PWD/build-win/yen.exe" "$PWD/build-win/yen-sandbox.exe"
 ```
 
-The [CodeWeavers launcher](https://support.codeweavers.com/en_US/how-do-i-run-an-application-using-the-command-line) selects a bottle. Confirm the translated Windows architecture, mapped cwd and directory access indicators before testing. The indicators are access probes, not write guarantees. The Windows build reads wide arguments, converts UTF-8 paths for file access, writes JSON to stdout and needs no stdin. Quote each path separately. Relative paths resolve from the mapped Windows cwd. Avoid assumptions about Z: or a fixed installation. The tests use a private host temporary directory and relative Windows data paths, including spaces and accented characters. Capture stderr separately for launcher diagnostics. Exit codes 3 and 13 were observed on termination and restart. The sandbox prints its own PID and range, changes a counter and exits automatically. Never substitute an unrelated target.
+The [CodeWeavers launcher](https://support.codeweavers.com/en_US/how-do-i-run-an-application-using-the-command-line) selects a bottle. Confirm the translated Windows architecture, mapped cwd and directory access indicators before testing. The indicators are access probes, not write guarantees. The Windows build reads wide arguments, converts UTF-8 paths for file access, writes JSON to stdout and needs no stdin. Quote each path separately. Relative paths resolve from the mapped Windows cwd. Avoid assumptions about Z: or a fixed installation. The tests use a private host temporary directory and relative Windows data paths, including spaces and accented characters. Capture stderr separately for launcher diagnostics. Exit codes 3 and 13 were observed on termination and restart. The sandbox prints its own PID and range, changes a counter on the test signal and exits on a stop signal or timeout. Never substitute an unrelated target.
 
 For [Wine](https://gitlab.winehq.org/wine/wine/-/tree/master/loader) on Linux, set WINEPREFIX to the existing authorized prefix. Replace the launcher and bottle arguments with wine. Use [winepath](https://gitlab.winehq.org/wine/wine/-/tree/master/programs/winepath) for data path conversion. Test this independently of CrossOver. Wine server startup, drive mappings, locale, working directory and translation support can differ. A missing launcher or prefix is an environment failure. Invalid JSON or incorrect target values after startup require investigation.

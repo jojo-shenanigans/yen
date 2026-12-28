@@ -36,6 +36,12 @@ typedef struct {
     Header h;
     Candidates set;
 } State;
+typedef struct {
+    uint64_t address, allocation;
+} Location;
+enum { GAME_MAX = 4194304, AMBIGUOUS = 16 };
+int yen_game(const char *, uint64_t, Query *, const State *, State *, void *);
+int yen_game_edit(const char *, uint64_t, const State *, const byte *, const byte *, bool);
 int yen_load(const char *, Source *);
 int yen_save(const char *, Source *);
 int yen_live(Source *, const Identity *);

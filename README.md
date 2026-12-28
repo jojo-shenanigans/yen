@@ -1,6 +1,21 @@
-# yen 0.1.0
+# yen 0.2.0
 
-A portable C17 CLI for inspecting authorized game data and debugging offline applications. Development preview, private. No installation, network service, game adapter or runtime interpreter required. The Windows executable reads a known private data range. Edits operate on new dump copies only.
+A portable C17 CLI for inspecting authorized game data and debugging offline applications. Development preview, private. No installation, network service, game adapter or runtime interpreter required. On Windows, Wine and CrossOver you can search a running offline game by executable name and refine the results without knowing an address. A unique numeric match supports conditional edits and restoration. File edits always create new copies.
+
+## Running game
+
+Use a private directory and the same bottle as the authorized offline game. Substitute its executable name for Game.exe. For example, start with 100 health. After taking damage to 75, refine the same session. Repeat with another observed value if necessary. Confirm the candidate tracks the intended field before writing.
+
+```sh
+yen scan --game Game.exe --type i32 --value 100 --session hp --json
+yen refine --game Game.exe --session hp --value 75 --json
+yen matches --session hp --json
+yen write --game Game.exe --session hp --expect 75 --value 90 --dry-run --json
+yen write --game Game.exe --session hp --expect 75 --value 90 --json
+yen restore --game Game.exe --session hp --expect 90 --json
+```
+
+Check each result separately. The last command undoes the edit. Keep the session unchanged until then. Read [live editing limits](skills/yen/references/sources.md) first.
 
 ## Quick start
 

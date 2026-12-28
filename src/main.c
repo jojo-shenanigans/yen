@@ -39,13 +39,13 @@ static const Command commands[] = {
     {"capabilities", " "},
     {"inspect", INPUT},
     {"read", INPUT TYPE " offset "},
-    {"write", " input output expect value offset dry-run " TYPE},
-    {"restore", " input original output offset expect dry-run " TYPE},
+    {"write", SESSION_OPTS " game pid source input output expect value offset dry-run " TYPE},
+    {"restore", SESSION_OPTS " game pid source input original output offset expect dry-run " TYPE},
     {"snapshot", INPUT " output "},
-    {"scan", INPUT TYPE RANGE FILTER SESSION_OPTS},
+    {"scan", " game " INPUT TYPE RANGE FILTER SESSION_OPTS},
     {"aob", INPUT RANGE " pattern max-pattern "},
     {"compare", INPUT TYPE RANGE FILTER " previous "},
-    {"refine", INPUT FILTER SESSION_OPTS " limit skip timeout "},
+    {"refine", " game " INPUT FILTER SESSION_OPTS " limit skip timeout "},
     {"matches", SESSION_OPTS " limit skip "},
     {"show", SESSION_OPTS},
     {"delete", SESSION_OPTS},
@@ -65,23 +65,26 @@ static const char *const errors[] = {"OK",
                                      "RESOURCE_LIMIT",
                                      "STALE_SOURCE",
                                      "INCOMPLETE",
-                                     "VERIFICATION_FAILED"};
-static const char *const advice[] = {"",
-                                     "Check paths and use a new destination.",
-                                     "Check command help, arguments and ranges.",
-                                     "Check the file or running instance.",
-                                     "Check access without elevating privileges.",
-                                     "Choose a range inside the source.",
-                                     "Re-read the value and confirm the expected bytes.",
-                                     "Check the session name or start a new scan.",
-                                     "Retry with a smaller range or longer timeout.",
-                                     "Check source capabilities and readable region.",
-                                     "Report this failure.",
-                                     "Check data representation or rebuild the session.",
-                                     "Reduce the input, pattern or candidate range.",
-                                     "Start a new scan for this source.",
-                                     "Discard partial output and retry.",
-                                     "Discard the unverified output."};
+                                     "VERIFICATION_FAILED",
+                                     "AMBIGUOUS_TARGET"};
+static const char *const advice[] = {
+    "",
+    "Check paths and use a new destination.",
+    "Check command help, arguments and ranges.",
+    "Check the file or running instance.",
+    "Check access without elevating privileges.",
+    "Choose a range inside the source.",
+    "Re-read the value and confirm the expected bytes.",
+    "Check the session name or start a new scan.",
+    "Retry with a smaller range or longer timeout.",
+    "Check source capabilities and readable region.",
+    "Report this failure.",
+    "Check data representation or rebuild the session.",
+    "Reduce the input, pattern or candidate range.",
+    "Start a new scan for this source.",
+    "Discard partial output and retry.",
+    "Recheck the target before retrying.",
+    "Select a single game instance by PID and refine to one candidate."};
 typedef struct {
     const Command *cmd;
     const char *key[40], *val[40];
@@ -164,14 +167,17 @@ static bool number(const Args *a, const char *key, uint64_t fallback, uint64_t m
     return n <= max;
 }
 static void capabilities(const Args *a, const char *dir) {
-    printf("\"version\":\"0.1.0\",\"platform\":\"" PLATFORM "\",\"arch\":\"" ARCH
-           "\",\"formats\":[\"json\",\"text\"],\"sources\":[{\"kind\":\"dump\",\"available\":true,"
-           "\"writable\":false,\"copy_edit\":true},{\"kind\":\"runtime\",\"available\":" LIVE
-           ",\"writable\":false,\"restriction\":\"Windows private readable data region "
-           "only\"}],\"limits\":{\"input\":%d,\"runtime\":%d,\"session_values\":%d,\"limit\":%d,"
-           "\"pattern\":%d},\"aob\":[\"DE\",\"??\",\"D?\",\"?E\"],\"session_versions\":[1],"
-           "\"commands\":[",
-           YEN_MAX, MAX_LIVE, MAX_STATE, PAGE_MAX, YEN_PATTERN);
+    printf(
+        "\"version\":\"0.2.0\",\"platform\":\"" PLATFORM "\",\"arch\":\"" ARCH
+        "\",\"formats\":[\"json\",\"text\"],\"sources\":[{\"kind\":\"dump\",\"available\":true,"
+        "\"writable\":false,\"copy_edit\":true},{\"kind\":\"runtime\",\"available\":" LIVE
+        ",\"writable\":" LIVE ",\"game_scan\":" LIVE ",\"conditional_game_edit\":" LIVE
+        ",\"restriction\":\"Only unique numeric game sessions can be edited. Known ranges are read-"
+        "only\"}],\"limits\":{\"game_candidates\":%d,\"input\":%d,\"runtime\":%d,\"session_"
+        "values\":%d,\"limit\":%d,"
+        "\"pattern\":%d},\"aob\":[\"DE\",\"??\",\"D?\",\"?E\"],\"session_versions\":[1,2],"
+        "\"commands\":[",
+        GAME_MAX, YEN_MAX, MAX_LIVE, MAX_STATE, PAGE_MAX, YEN_PATTERN);
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++)
         printf("%s\"%s%s\"", i ? "," : "",
                includes(" show delete list ", commands[i].name) ? "session " : "",
@@ -448,6 +454,80 @@ static int search(const Args *a, Work *w, const char *path, bool refine) {
     }
     return OK;
 }
+static int game_page(Work *w, const State *state) {
+    const Location *locations = (const Location *)state->set.bits;
+    for (size_t i = w->skip; i < state->set.count && w->used < w->limit; i++) {
+        Row *row = w->rows + w->used++;
+        row->offset = locations[i].address;
+        if (!yen_format(&w->q, state->set.values + i * w->q.width, row->text))
+            return CORRUPT;
+    }
+    page(w, state->set.count);
+    printf(",\"pid\":%" PRIu64 ",\"addressing\":\"absolute\"", state->h.id.pid);
+    return OK;
+}
+static int game_command(const Args *a, Work *w, const char *path, bool refine, bool editing) {
+    Query *q = &w->q;
+    uint64_t pid = 0;
+    const char *game = get(a, "game");
+    if (!game || !get(a, "session") || get(a, "input") || get(a, "base") || get(a, "length") ||
+        get(a, "start") || get(a, "end") || get(a, "output") || get(a, "original") ||
+        get(a, "offset") || (get(a, "source") && !equal(get(a, "source"), "runtime")) ||
+        (get(a, "pid") && (!yen_number(get(a, "pid"), &pid) || !pid)))
+        return ARGS;
+    if (editing || refine) {
+        if (w->old.h.version != 2)
+            return SESSION;
+        if (get(a, "type") || get(a, "endian") || get(a, "width"))
+            return ARGS;
+    } else {
+        if (type_options(a, q) || q->type->kind == RAW || q->type->kind == YEN_BOOLEAN || q->big ||
+            !number(a, "align", q->width, q->width, &q->step) ||
+            (q->step != 1 && q->step != q->width))
+            return ARGS;
+    }
+    if (editing) {
+        bool restore = equal(a->cmd->name, "restore"), dry = get(a, "dry-run") != NULL;
+        Pattern expected, replacement;
+        if (!yen_parse(q->type, false, get(a, "expect"), &expected))
+            return ARGS;
+        if (w->old.set.count != 1)
+            return AMBIGUOUS;
+        if (restore)
+            memcpy(replacement.data, w->old.set.values, q->width);
+        else {
+            if (!yen_parse(q->type, false, get(a, "value"), &replacement))
+                return ARGS;
+            if (memcmp(w->old.set.values, expected.data, q->width))
+                return MISMATCH;
+        }
+        char before[YEN_TEXT], after[YEN_TEXT];
+        if (!yen_format(q, expected.data, before) || !yen_format(q, replacement.data, after))
+            return CORRUPT;
+        int e = yen_game_edit(game, pid, &w->old, expected.data, replacement.data, dry);
+        if (e)
+            return e;
+        if (!a->quiet)
+            printf("\"pid\":%" PRIu64
+                   ",\"type\":\"%s\",\"original\":\"%s\",\"value\":\"%s\",\"verified\":%s",
+                   w->old.h.id.pid, q->type->name, before, after, dry ? "false" : "true");
+        return OK;
+    }
+    if (filter(a, q, refine) || !number(a, "timeout", 0, 86400000, &w->timeout))
+        return ARGS;
+    if (w->timeout)
+        q->cancel = expired;
+    int e = yen_game(game, pid, q, refine ? &w->old : NULL, &w->next, w);
+    if (e)
+        return e;
+    if (expired(w))
+        return TIMEOUT;
+    e = yen_store(path, &w->next, refine);
+    if (e || a->quiet)
+        return e;
+    return game_page(w, &w->next);
+}
+
 static int run(const Args *a, Work *w) {
     const char *cmd = a->cmd->name, *dir = get(a, "dir"), *name = get(a, "session");
     if (!dir)
@@ -470,7 +550,7 @@ static int run(const Args *a, Work *w) {
             if (a->quiet)
                 return OK;
             if (equal(cmd, "help")) {
-                puts("yen 0.1.0 | use yen COMMAND --help for options");
+                puts("yen 0.2.0 | use yen COMMAND --help for options");
                 for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
                     printf("  %s%s\n",
                            includes(" list show delete ", commands[i].name) ? "session " : "",
@@ -501,9 +581,9 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "version")) {
         if (!a->quiet && !a->json)
-            printf("yen 0.1.0");
+            printf("yen 0.2.0");
         else if (!a->quiet)
-            printf("\"version\":\"0.1.0\"");
+            printf("\"version\":\"0.2.0\"");
         return OK;
     }
     if (includes(" doctor capabilities ", cmd)) {
@@ -515,7 +595,10 @@ static int run(const Args *a, Work *w) {
         return yen_list(dir, a->quiet);
     bool refine = equal(cmd, "refine"), matches = equal(cmd, "matches"), show = equal(cmd, "show"),
          del = equal(cmd, "delete");
-    bool existing = refine || matches || show || del;
+    bool editing = equal(cmd, "write") || equal(cmd, "restore");
+    if (editing && !get(a, "game") && (get(a, "source") || get(a, "pid") || name || get(a, "dir")))
+        return ARGS;
+    bool existing = refine || matches || show || del || (editing && get(a, "game"));
     if ((existing && !name) || (name && !yen_name(name)) || (get(a, "dir") && !name))
         return ARGS;
     char path[1050];
@@ -545,6 +628,15 @@ static int run(const Args *a, Work *w) {
         q->start = h->start;
         q->end = h->end;
         q->step = h->step;
+        if (show && h->version == 2) {
+            if (!a->quiet)
+                printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":%" PRIu64
+                       ",\"source\":\"game\",\"pid\":%" PRIu64 ",\"birth\":\"%" PRIu64
+                       "\",\"op\":\"%s\",\"align\":%" PRIu64,
+                       name, q->type->name, h->count, h->id.pid, h->id.birth, yen_ops[h->op],
+                       h->step);
+            return OK;
+        }
         if (show) {
             if (!a->quiet)
                 printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":%" PRIu64
@@ -556,6 +648,8 @@ static int run(const Args *a, Work *w) {
                        h->created, h->updated, yen_ops[h->op], h->step, h->start, h->end);
             return OK;
         }
+        if (matches && h->version == 2)
+            return a->quiet ? OK : game_page(w, &w->old);
         if (matches) {
             for (size_t i = q->start; i < q->end && w->used < w->limit; i += q->step)
                 if (yen_selected(&w->old.set, i) &&
@@ -567,6 +661,10 @@ static int run(const Args *a, Work *w) {
         }
     }
     Source *s = &w->src;
+    if (get(a, "game"))
+        return game_command(a, w, path, refine, editing);
+    if (refine && h->version == 2)
+        return ARGS;
     int e = acquire(a, s, refine ? &h->id : NULL);
     if (e)
         return e;

@@ -10,6 +10,8 @@
     "result": {
       "type": "object",
       "properties": {
+        "pid":{"type":"integer","minimum":1,"maximum":4294967295},
+        "addressing":{"const":"absolute"},
         "value":{"type":"string"},
         "offset":{"$ref":"#/$defs/offset"},
         "total_matches":{"type":"integer","minimum":0},

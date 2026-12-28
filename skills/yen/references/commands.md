@@ -11,3 +11,5 @@ Append --json to every invocation. Use COMMAND --help to list options. --quiet s
 - session list, session show, matches and session delete use the working directory or --dir. Except for list, supply --session NAME. Use the same directory for scan and refine.
 
 Use i8/u8, i16/u16, i32/u32 or i64/u64 for signed/unsigned whole numbers. Decimal and 0x hex are supported. For example use i32 for signed counters, f32 or f64 for fractional coordinates, bool for one byte 0/1, bytes for exact pairs. Default little endian. Set --endian big for big endian numbers. Float searches accept absolute --tolerance. Use --width N for bytes when no literal determines length.
+
+For scan, refine, write and restore, --game NAME.exe selects the [named game workflow](sources.md) instead of a dump or explicit span. Supply --session on each call. The session determines type and address after scan. Do not combine it with --input, --offset, --output, --base, --length or --original.
