@@ -21,7 +21,7 @@ The session preserves the latest scan or refinement, including the pre-edit valu
 
 ## Types and patterns
 
-See [command syntax](../skills/yen/references/commands.md). Integer widths are bits. Signed representation uses two's complement. Byte assembly and memcpy avoid alignment and aliasing assumptions. Signed order uses a biased unsigned key. Deltas cannot wrap across the range. Deltas must fit the queried type. Between is inclusive. Floats use IEEE binary32/64, C locale and absolute tolerance (default zero). Nonfinite values and invalid booleans fail direct reads and are excluded from scans. Write preconditions compare exact bytes including signed zero. Raw bytes compare lexicographically. Patterns compile once to byte and mask arrays. Each stride tests a complete span, so adjacent and overlapping matches survive. There are no internal chunk boundaries.
+See [command syntax](../skills/yen/references/commands.md). Integer widths are bits. Signed representation uses two's complement. Byte assembly and memcpy avoid alignment and aliasing assumptions. Signed order uses a biased unsigned key. Deltas cannot wrap across the range. Deltas must fit the queried type. Between is inclusive and requires ordered bounds before applying tolerance to candidate comparisons. Floats use IEEE binary32/64, C locale and absolute tolerance (default zero). Nonfinite values and invalid booleans fail direct reads and are excluded from scans. Write preconditions compare exact bytes including signed zero. Raw bytes compare lexicographically. Patterns compile once to byte and mask arrays. Each stride tests a complete span, so adjacent and overlapping matches survive. There are no internal chunk boundaries.
 
 ## Sessions and restoration
 

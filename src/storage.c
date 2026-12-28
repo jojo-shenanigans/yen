@@ -30,14 +30,20 @@ static FILE *open_file(const char *path, bool write) {
                                 write ? CREATE_NEW : OPEN_EXISTING,
                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (handle == INVALID_HANDLE_VALUE) {
-        errno = GetLastError() == ERROR_ACCESS_DENIED    ? EACCES
-                : GetLastError() == ERROR_FILE_NOT_FOUND ? ENOENT
-                                                         : EIO;
+        DWORD error = GetLastError();
+        errno = error == ERROR_ACCESS_DENIED    ? EACCES
+                : error == ERROR_FILE_NOT_FOUND ? ENOENT
+                                                : EIO;
+        if (!write && error == ERROR_ACCESS_DENIED) {
+            DWORD attributes = GetFileAttributesW(name);
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+                errno = EINVAL;
+        }
         return NULL;
     }
     BY_HANDLE_FILE_INFORMATION info;
     if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info) ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
         CloseHandle(handle);
         errno = EINVAL;
         return NULL;

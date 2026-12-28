@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 · Unreleased
+
+- Accept explicit `--source dump` for file writes and restores.
+- Report `IO_ERROR` (exit 1) for directory inputs on Windows, matching POSIX.
+
 ## 0.3.0 · First public version
 
 - Find changing values in snapshots or a running offline game without knowing an address.

@@ -599,7 +599,7 @@ static int run(const Args *a, Work *w) {
     bool refine = equal(cmd, "refine"), matches = equal(cmd, "matches"), show = equal(cmd, "show"),
          del = equal(cmd, "delete");
     bool editing = equal(cmd, "write") || equal(cmd, "restore");
-    if (editing && !get(a, "game") && (get(a, "source") || get(a, "pid") || name || get(a, "dir")))
+    if (editing && !get(a, "game") && (equal(get(a, "source"), "runtime") || name || get(a, "dir")))
         return ARGS;
     bool existing = refine || matches || show || del || (editing && get(a, "game"));
     if ((existing && !name) || (name && !yen_name(name)) || (get(a, "dir") && !name))

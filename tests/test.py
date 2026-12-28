@@ -3,6 +3,7 @@ from version import version
 import json
 import os
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,7 @@ with tempfile.TemporaryDirectory() as directory:
     run('bad', 2)
     run('read --bad', 2)
     run('read --input missing', 3)
+    run('inspect --input .', 1)
     run('read --input initial.bin --type typo --offset 0', 2)
     run('read --input initial.bin --type i64 --offset 510', 5)
     run('scan --input initial.bin --type u8 --unknown --value 0', 2)
@@ -93,6 +95,23 @@ with tempfile.TemporaryDirectory() as directory:
                      ('u64','18446744073709551616'),('u32','4z'),('f32','nan'),('f64','inf')]:
         run(f'scan --input initial.bin --type {typ} --value {bad}', 2)
     assert run('scan --input initial.bin --type f32 --value 1.26e0 --tolerance 0.02 --align 4')['total_matches'] == 1
+    Path(directory, 'floats').write_bytes(struct.pack('<ff', 100, 1))
+    between = 'scan --input floats --type f32 --align 4 --op between --tolerance 2'
+    run(between+' --value 100.5 --high 99.5', 2)
+    assert run(between+' --value 100.5 --high 101')['total_matches'] == 1
+    run('scan --input floats --type f32 --align 4 --unknown --session floats')
+    saved = Path(directory, 'yen-floats.yen')
+    data = bytearray(saved.read_bytes())
+    # Keep the v1 checksum valid so matches reaches the invalid candidate.
+    struct.pack_into('<f', data, -16, float('nan'))
+    checksum = 14695981039346656037
+    for byte in data[:-8]:
+        checksum = ((checksum ^ byte) * 1099511628211) % (1 << 64)
+    struct.pack_into('<Q', data, -8, checksum)
+    saved.write_bytes(data)
+    assert run('session show --session floats')['total_matches'] == 2
+    run('matches --session floats', 11)
+    run('session delete --session floats')
     Path(directory, 'small').write_bytes(bytes([1,2,3]))
     for op, count in zip('eq ne gt ge lt le between'.split(), [1,2,1,2,1,2,2], strict=True):
         cmd = 'scan --input small --type u8 --value 2 --op '+op
@@ -130,11 +149,14 @@ with tempfile.TemporaryDirectory() as directory:
     run(edit+' --expect 76',6)
     assert not run(edit+' --expect 75 --dry-run')['verified']
     assert not Path(directory, 'edited.bin').exists()
-    assert run(edit+' --expect 75')['verified']
+    for extra in ('--source runtime', '--source typo', '--source dump --pid 1',
+                  '--source dump --base 0', '--source dump --length 4'):
+        run(edit+' --expect 75 '+extra, 2)
+    assert run(edit+' --expect 75 --source dump')['verified']
     assert Path(directory, 'edited.bin').read_bytes()==original
     restore='restore --input edited.bin --output restored.bin --offset 256 --type i32 --expect 100 --original '
     run(restore+'inventory-changed.bin',13)
-    run(restore+'damaged.bin')
+    run(restore+'damaged.bin --source dump')
     assert Path(directory, 'restored.bin').read_bytes()==Path(directory, 'damaged.bin').read_bytes()
     assert Path(directory, 'initial.bin').read_bytes()==original
     with open(Path(directory, 'large'),'wb') as f:
