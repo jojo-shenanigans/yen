@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 · Development preview
+
+- Validate earned minus spent across aligned i32 observations and a separate held-out action (JOJ-682).
+- Search for one missing operand and distinguish computed expectations from observed matches (JOJ-683).
+- Evaluate bounded pairs with experimental `discover`, preserving ties and reporting incomplete coverage (JOJ-684).
+
+Relationship checks read saved evidence only. Synchronized caches can pass validation.
+The [evaluation](docs/performance.md) records why pair discovery remains experimental.
+
 ## 0.7.0 · Development preview
 
 - Replay a derived balance with shuffled layouts, noisy copies and a held-out purchase (JOJ-678).
