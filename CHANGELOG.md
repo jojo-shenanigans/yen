@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 · Development preview
+
+- Reproduce delayed value resets in the controlled game fixture (JOJ-671).
+- Watch one candidate through a bounded read-only sampling window (JOJ-672).
+- Wait for a transition or a stable value in one invocation (JOJ-673).
+- Report optional post-edit observations separately from immediate verification (JOJ-674).
+
 ## 0.4.0 · Development preview
 
 - Benchmark agent decisions, tool calls and token costs against v0.3.1 (JOJ-668).
