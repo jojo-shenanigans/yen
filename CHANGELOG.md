@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 · Development preview
+
+- Retain up to eight immutable checkpoints per session with explicit cleanup (JOJ-675).
+- Fork a checkpoint against a fresh source with an independent restore point (JOJ-676).
+- Resume with history, health checks and diffs that distinguish filtering from expiration (JOJ-677).
+
+Game sessions now use format 3. This build reads format 2, but older binaries cannot read format 3.
+
 ## 0.5.0 · Development preview
 
 - Reproduce delayed value resets in the controlled game fixture (JOJ-671).
