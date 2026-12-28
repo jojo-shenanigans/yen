@@ -47,6 +47,7 @@ static const Command commands[] = {
     {"aob", INPUT RANGE " pattern max-pattern "},
     {"compare", INPUT TYPE RANGE FILTER " previous "},
     {"refine", " game " INPUT FILTER SESSION_OPTS " limit skip timeout "},
+    {"watch", SESSION_OPTS " game pid duration interval "},
     {"matches", SESSION_OPTS " limit skip "},
     {"show", SESSION_OPTS},
     {"delete", SESSION_OPTS},
@@ -467,6 +468,46 @@ static int game_page(Work *w, const State *state) {
     printf(",\"pid\":%" PRIu64 ",\"addressing\":\"absolute\"", state->h.id.pid);
     return OK;
 }
+static bool window_options(const Args *a, const char *key, Observation *o) {
+    if (!number(a, key, 5000, OBSERVE_MAX_MS, &o->duration) ||
+        !number(a, "interval", 100, 1000, &o->interval) || o->interval < OBSERVE_MIN_MS ||
+        o->duration < o->interval)
+        return false;
+    return (o->duration + o->interval - 1) / o->interval < OBSERVE_MAX_SAMPLES;
+}
+
+static int observe(const Args *a, Work *w, uint64_t pid, const byte *expected, Observation *o) {
+    char before[YEN_TEXT];
+    if (w->old.set.count != 1)
+        return AMBIGUOUS;
+    if (!yen_format(&w->q, expected, before))
+        return CORRUPT;
+    int e = yen_game_observe(get(a, "game"), pid, &w->old, &w->q, expected, o);
+    if (get(a, "verify-for")) {
+        // A failed follow-up must not turn a verified edit into a retryable error.
+        putchar(',');
+        if (e)
+            o->outcome = "inconclusive";
+    } else {
+        if (e)
+            return e;
+        printf("\"pid\":%" PRIu64 ",\"type\":\"%s\",", w->old.h.id.pid, w->q.type->name);
+    }
+    printf("\"observation\":{\"outcome\":\"%s\",\"samples\":%zu,"
+           "\"gaps\":%zu,\"elapsed_ms\":%" PRIu64,
+           o->outcome, o->samples, o->gaps, o->elapsed);
+    if (o->stable_for)
+        printf(",\"stable_for_ms\":%zu", o->stable_for);
+    else
+        printf(",\"expected\":\"%s\"", before);
+    if (e)
+        printf(",\"error_code\":\"%s\"", errors[e]);
+    if (o->samples)
+        printf(",\"observed\":\"%s\"", o->observed);
+    putchar('}');
+    return OK;
+}
+
 static int game_command(const Args *a, Work *w, const char *path, bool refine, bool editing) {
     Query *q = &w->q;
     uint64_t pid = 0;
@@ -476,8 +517,9 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         get(a, "offset") || (get(a, "source") && !equal(get(a, "source"), "runtime")) ||
         (get(a, "pid") && (!yen_number(get(a, "pid"), &pid) || !pid)))
         return ARGS;
-    if (editing || refine) {
-        if (w->old.h.version != 2)
+    bool watching = includes(" watch ", a->cmd->name);
+    if (editing || refine || watching) {
+        if (w->old.h.version < 2)
             return SESSION;
         if (get(a, "type") || get(a, "endian") || get(a, "width"))
             return ARGS;
@@ -486,6 +528,13 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             !number(a, "align", q->width, q->width, &q->step) ||
             (q->step != 1 && q->step != q->width))
             return ARGS;
+    }
+    if (watching) {
+        Observation window = {0};
+        if (!window_options(a, "duration", &window))
+            return ARGS;
+        q->op = CHANGED;
+        return observe(a, w, pid, w->old.set.values, &window);
     }
     if (editing) {
         bool restore = equal(a->cmd->name, "restore"), dry = get(a, "dry-run") != NULL;
@@ -601,7 +650,10 @@ static int run(const Args *a, Work *w) {
     bool editing = equal(cmd, "write") || equal(cmd, "restore");
     if (editing && !get(a, "game") && (equal(get(a, "source"), "runtime") || name || get(a, "dir")))
         return ARGS;
-    bool existing = refine || matches || show || del || (editing && get(a, "game"));
+    bool watching = includes(" watch ", cmd);
+    if (watching && (!get(a, "game") || a->quiet))
+        return ARGS;
+    bool existing = watching || refine || matches || show || del || (editing && get(a, "game"));
     if ((existing && !name) || (name && !yen_name(name)) || (get(a, "dir") && !name))
         return ARGS;
     char path[1050];

@@ -43,6 +43,16 @@ typedef struct {
 } Location;
 enum { GAME_MAX = 4194304, AMBIGUOUS = 16 };
 int yen_game(const char *, uint64_t, Query *, const State *, State *, void *);
+enum { OBSERVE_MIN_MS = 10, OBSERVE_MAX_MS = 60000, OBSERVE_MAX_SAMPLES = 601 };
+typedef struct {
+    size_t duration, interval, stable_for, samples, gaps;
+    bool waiting;
+    uint64_t elapsed;
+    const char *outcome;
+    char observed[YEN_TEXT];
+} Observation;
+int yen_game_observe(const char *, uint64_t, const State *, const Query *, const byte *,
+                     Observation *);
 int yen_game_edit(const char *, uint64_t, const State *, const byte *, const byte *, bool);
 int yen_load(const char *, Source *);
 int yen_save(const char *, Source *);

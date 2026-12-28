@@ -21,3 +21,21 @@ Append --json to every invocation. Use COMMAND --help to list options. --quiet s
 Use i8/u8, i16/u16, i32/u32 or i64/u64 for signed/unsigned whole numbers. Decimal and 0x hex are supported. For example use i32 for signed counters, f32 or f64 for fractional coordinates, bool for one byte 0/1, bytes for exact pairs. Default little endian. Set --endian big for big endian numbers. Float searches accept absolute --tolerance. For between, --value must be at most --high. Tolerance applies only when comparing candidates. Use --width N for bytes when no literal determines length.
 
 For scan, refine, write and restore, --game NAME.exe selects the [named game workflow](sources.md) instead of a dump or explicit span. Supply --session on each call. The session determines type and address after scan. Do not combine it with --input, --offset, --output, --base, --length or --original.
+
+## Observe a named game
+
+Use one trusted session with exactly one numeric candidate. Check that doctor
+lists the command. Use --json and keep the launcher and bottle fixed.
+
+```sh
+yen watch --game Game.exe --session hp --duration 5000 --interval 100 --json
+```
+
+Watch compares fresh reads to the saved value. It stops on the first difference,
+including one present at startup. Report only the observed window. Treat gaps,
+cancellation and failed reads as missing evidence. Never edit to keep a value
+in place. Watch leaves the session intact.
+
+All times are integer milliseconds. The default window is 5000 and the default
+interval is 100. Use 10–1000 for --interval. The window must cover at least
+one interval, at most 60000 ms and at most 601 samples including both ends.

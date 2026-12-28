@@ -22,6 +22,15 @@ else:
     validator = jsonschema.Draft202012Validator(schema)
     for command in schema["properties"]["command"]["enum"]:
         assert not validator.is_valid(dict(schema_version=1, command=command, ok=True, result={}))
+    sample = dict(outcome='unchanged_in_window', expected='75', observed='75',
+                  samples=5, gaps=0, elapsed_ms=400)
+    watched = dict(pid=1, type='i32', observation=sample)
+    envelope = dict(schema_version=1, command='watch', ok=True, result=watched)
+    validator.validate(envelope)
+    assert not validator.is_valid(dict(envelope, command='wait'))
+    for bad in (dict(sample, samples=0), dict(sample, gaps=1), dict(sample, samples=602),
+                dict(sample, error_code='STALE_SOURCE')):
+        assert not validator.is_valid(dict(envelope, result=dict(watched, observation=bad)))
     for command in ('write', 'restore'):
         edit = dict(type='i32', original='100', value='90', verified=True, pid=1)
         for key in edit:
@@ -150,6 +159,10 @@ with tempfile.TemporaryDirectory() as directory:
     Path(directory, 'yen-health.yen.tmp').unlink()
     assert run('refine --input damaged.bin --session health --decreased')['total_matches']==1
     assert run('matches --session health')['matches']==[{'offset':'0x100','value':'75'}]
+    for command in ('watch',):
+        run(command+' --session health', 2)
+        run(command+' --session health --game Game.exe', 7)
+        run(command+' --session health --game Game.exe --offset 256', 2)
     run('session delete --session health')
     run('matches --session health',7)
     run(scan)

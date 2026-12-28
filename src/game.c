@@ -237,10 +237,119 @@ int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *
 #endif
 }
 
+#ifdef _WIN32
+static volatile LONG interrupted;
+
+static BOOL WINAPI interrupt_watch(DWORD event) {
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
+        return FALSE;
+    InterlockedExchange(&interrupted, 1);
+    return TRUE;
+}
+
+static int sample_window(HANDLE process, Location loc, const Query *q, const byte *expected,
+                         Observation *o) {
+    const void *address = (const void *)(uintptr_t)loc.address;
+    const uint64_t start = GetTickCount64();
+    const size_t last = (o->duration + o->interval - 1) / o->interval;
+    size_t next = 0;
+    byte previous[8] = {0};
+    uint64_t stable_since = 0;
+    for (;;) {
+        size_t due = next == last ? o->duration : next * o->interval;
+        o->elapsed = GetTickCount64() - start;
+        if (InterlockedCompareExchange(&interrupted, 0, 0)) {
+            o->outcome = "cancelled";
+            return OK;
+        }
+        if (o->elapsed < due) {
+            Sleep((DWORD)(due - o->elapsed));
+            continue;
+        }
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQueryEx(process, address, &info, sizeof info))
+            return UNAVAILABLE;
+        if (!covers(&info, loc, q->width))
+            return STALE;
+        byte value[8];
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(process, address, value, q->width, &got) || got != q->width)
+            return INCOMPLETE;
+        if (!yen_format(q, value, o->observed))
+            return CORRUPT;
+
+        // Skip missed slots instead of counting bursts of catch-up reads as evidence.
+        o->elapsed = GetTickCount64() - start;
+        size_t slot = o->elapsed >= o->duration ? last : (size_t)o->elapsed / o->interval;
+        // A late final read can miss a full interval even after slot is capped.
+        size_t skipped = slot - next;
+        if (!skipped && o->elapsed - due >= o->interval)
+            skipped = 1;
+        o->gaps += skipped;
+        o->samples++;
+        if (InterlockedCompareExchange(&interrupted, 0, 0)) {
+            o->outcome = "cancelled";
+            return OK;
+        }
+        bool matched;
+        if (o->stable_for) {
+            if (o->samples == 1 || skipped || !yen_compare(q, value, previous))
+                stable_since = o->elapsed;
+            memcpy(previous, value, q->width);
+            matched = o->elapsed - stable_since >= o->stable_for;
+        } else {
+            matched = yen_compare(q, value, expected);
+        }
+        if (matched) {
+            o->outcome = o->waiting ? "matched" : "changed";
+            return OK;
+        }
+        if (slot == last) {
+            o->outcome = o->gaps ? "inconclusive" : o->waiting ? "timeout" : "unchanged_in_window";
+            return OK;
+        }
+        next = slot + 1;
+    }
+}
+#endif
+
+int yen_game_observe(const char *name, uint64_t pid, const State *state, const Query *q,
+                     const byte *expected, Observation *o) {
+#ifdef _WIN32
+    if (state->h.version < 2 || state->set.count != 1 || !q->width || q->width > 8)
+        return AMBIGUOUS;
+    Identity identity = state->h.id;
+    HANDLE process = NULL;
+    int e = open_game(name, pid, &identity, false, &process);
+    if (!e) {
+        Location loc;
+        memcpy(&loc, state->set.bits, sizeof loc);
+        InterlockedExchange(&interrupted, 0);
+        if (!SetConsoleCtrlHandler(interrupt_watch, TRUE))
+            e = UNAVAILABLE;
+        else {
+            e = sample_window(process, loc, q, expected, o);
+            SetConsoleCtrlHandler(interrupt_watch, FALSE);
+        }
+    }
+    if (process)
+        CloseHandle(process);
+    return e;
+#else
+    (void)name;
+    (void)pid;
+    (void)state;
+    (void)q;
+    (void)expected;
+    (void)o;
+    return UNSUPPORTED;
+#endif
+}
+
 int yen_game_edit(const char *name, uint64_t pid, const State *state, const byte *expected,
                   const byte *replacement, bool dry) {
 #ifdef _WIN32
-    if (state->h.version != 2 || state->set.count != 1 || !state->h.width || state->h.width > 8)
+    if (state->h.version < 2 || state->set.count != 1 || !state->h.width || state->h.width > 8)
         return AMBIGUOUS;
     Identity identity = state->h.id;
     HANDLE process = NULL;

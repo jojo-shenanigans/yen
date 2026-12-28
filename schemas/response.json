@@ -16,6 +16,7 @@
         "scan",
         "matches",
         "refine",
+        "watch",
         "read",
         "write",
         "aob",
@@ -41,6 +42,7 @@
         "truncated": {"type":"boolean"},
         "complete": {"const":true},
         "verified": {"type":"boolean"},
+        "observation": {"$ref":"#/$defs/observation"},
         "matches": {
           "type": "array",
           "maxItems": 1000,
@@ -92,7 +94,35 @@
       }
     }
   },
-  "$defs": {"offset":{"type":"string","pattern":"^0x[0-9a-f]+$"}},
+  "$defs": {
+    "offset":{"type":"string","pattern":"^0x[0-9a-f]+$"},
+    "observation": {
+      "type":"object",
+      "required":["outcome","samples","gaps","elapsed_ms"],
+      "oneOf":[{"required":["expected"]},{"required":["stable_for_ms"]}],
+      "additionalProperties":false,
+      "properties":{
+        "outcome":{"enum":["changed","unchanged_in_window","cancelled","inconclusive","matched","timeout"]},
+        "expected":{"type":"string"},
+        "error_code":{"type":"string","pattern":"^[A-Z_]+$"},
+        "stable_for_ms":{"type":"integer","minimum":10,"maximum":60000},
+        "observed":{"type":"string"},
+        "samples":{"type":"integer","minimum":0,"maximum":601},
+        "gaps":{"type":"integer","minimum":0,"maximum":600},
+        "elapsed_ms":{"type":"integer","minimum":0}
+      },
+      "allOf":[
+        {"if":{"properties":{"outcome":{"enum":["changed","matched","timeout","unchanged_in_window"]}}},
+         "then":{"properties":{"samples":{"minimum":1}}}},
+        {"if":{"properties":{"outcome":{"enum":["timeout","unchanged_in_window"]}}},
+         "then":{"properties":{"gaps":{"const":0}}}},
+        {"if":{"required":["error_code"]},"then":{"properties":{"outcome":{"const":"inconclusive"}}}}
+      ],
+      "if":{"properties":{"samples":{"minimum":1}}},
+      "then":{"required":["observed"]},
+      "else":{"not":{"required":["observed"]}}
+    }
+  },
   "if": {"properties":{"ok":{"const":true}}},
   "then": {
     "required": ["result"],
@@ -120,6 +150,15 @@
         {
           "if": {"properties":{"command":{"enum":["scan","matches","refine","compare","aob"]}}},
           "then": {"properties":{"result":{"required":["matches"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"enum":["watch","wait"]}}},
+          "then": {"properties":{"result":{"required":["pid","type","observation"]}}}
+        },
+        {
+          "if":{"properties":{"command":{"const":"wait"}}},
+          "then":{"properties":{"result":{"properties":{"observation":{"properties":{"outcome":{"enum":["matched","timeout","cancelled","inconclusive"]}}}}}}},
+          "else":{"properties":{"result":{"properties":{"observation":{"required":["expected"],"properties":{"outcome":{"enum":["changed","unchanged_in_window","cancelled","inconclusive"]}}}}}}}
         },
         {
           "if": {"properties":{"command":{"enum":["read"]}}},

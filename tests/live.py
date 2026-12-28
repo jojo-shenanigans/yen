@@ -35,6 +35,8 @@ with tempfile.TemporaryDirectory() as directory:
             assert proc.stderr.count(b"write-access") == writes, proc.stderr
             assert b"writer-still-open" not in proc.stderr
         data = json.loads(proc.stdout)
+        if 'observation' in data.get('result', {}):
+            assert len(proc.stdout) <= 512
         if validator:
             validator.validate(data)
         assert data["ok"] == (code == 0)
@@ -55,6 +57,7 @@ with tempfile.TemporaryDirectory() as directory:
     game = [*target, "--session", "health"]
     first = check("scan --type i32 --value 100 --limit 0", game)
     assert first["total_matches"] >= 3
+    check("watch", game, 16)
     transient = [*target, "--session", "temporary"]
     assert check("scan --type i32 --value 176402833", transient)["total_matches"] == 1
     check("write --expect 100 --value 90", game, 16)
@@ -77,15 +80,35 @@ with tempfile.TemporaryDirectory() as directory:
     # The unchanged maximum is filtered while the released allocation expires.
     assert first["total_matches"] - narrowed["total_matches"] - invalidated >= 1
     check("write --expect 176402833 --value 1", transient, 13)
+    check("watch", transient, 13)
     empty = check("refine --unchanged", transient)
     assert empty["total_matches"] == 0 and empty["invalidated_candidates"] == 1
     assert check("refine --unchanged", game)["invalidated_candidates"] == 0
     assert check("matches --session health", [])["matches"] == narrowed["matches"]
+    session = Path(directory, "yen-health.yen")
+    original = session.read_bytes()
+    for flags in ("--interval 0", "--interval 9", "--interval 1001", "--duration 60001",
+                  "--duration 0", "--duration 6010 --interval 10"):
+        check("watch " + flags, game, 2)
+    watch = "watch --duration 400 --interval 100"
+    stable = check(watch, game)["observation"]
+    assert stable["outcome"] == "unchanged_in_window" and stable["observed"] == "75"
+    assert stable["elapsed_ms"] >= 400 and stable["samples"] == 5 and not stable["gaps"]
+    if os.getenv("YEN_TEST_READBACK"):
+        instrument(watch, game, "fail-sample.fixture", code=14)
+        gap = instrument(watch, game, "gap.fixture")["observation"]
+        assert gap["gaps"] and gap["outcome"] == "inconclusive"
+        assert instrument(watch, game, "cancel.fixture")["observation"]["outcome"] == "cancelled"
+    assert session.read_bytes() == original
     check("write --expect 74 --value 90", game, 6)
     assert not check("write --expect 75 --value 90 --dry-run", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "75"
     assert check("write --expect 75 --value 90", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "90"
+    changed = check(watch, game)["observation"]
+    assert changed["outcome"] == "changed" and changed["samples"] == 1
+    assert changed["expected"] == "75" and changed["observed"] == "90"
+    assert session.read_bytes() == original
     check("write --expect 75 --value 90", game, 6)
     signal = Path(directory, "overwrite.fixture")
     signal.touch(exist_ok=False)
@@ -127,6 +150,7 @@ with tempfile.TemporaryDirectory() as directory:
     other, restarted = start(directory)
     check("refine --session live --changed", restarted, 13)
     game = ["--game", "yen-sandbox.exe", "--pid", restarted[3], "--session", "health"]
+    check("watch", game, 13)
     check("refine --changed", game, 13)
     check("write --expect 90 --value 75", game, 13)
     check("restore --expect 90", game, 13)
