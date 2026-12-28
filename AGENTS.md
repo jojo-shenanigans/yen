@@ -1,6 +1,6 @@
 # Developing yen
 
-Keep this repository PRIVATE. Only the owner's explicit public publication authorization can change that. Never upload samples, memory dumps or build products to external services. No public releases, mirrors or Pages.
+Preserve repository visibility. Only the owner can explicitly authorize a transition to public visibility. Never upload samples, memory dumps or build products to external services. Releases, mirrors and Pages each require separate explicit owner approval.
 
 Use only Linux runners for CI and packaging. Cross-compile Windows x64 with MinGW-w64 and exercise binaries under Wine. Never provision a macOS runner without explicit owner permission. Do not enable Windows runners.
 
@@ -8,4 +8,4 @@ Read [the build instructions](README.md) and [architecture](docs/architecture.md
 
 Run the README build and CTest commands. Use `clang-format -i src/*.[ch] tests/*.c`, `python3 tests/docs.py` and `python3 benchmarks/run.py build/yen` on Unix. Allow several GiB of memory for stress runs. Follow [compatibility](docs/compatibility.md) for CrossOver testing. Keep native file tests separate from Windows live tests.
 
-Update the response schema, skill references, tests and American English documentation together. Document measurements and limitations. Follow [CTest](https://cmake.org/cmake/help/latest/module/CTest.html), [GCC warnings](https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html), [Clang sanitizers](https://clang.llvm.org/docs/AddressSanitizer.html) and [GitHub Actions security](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions). Keep Actions pinned and permissions read-only. Never infer publication approval from passing checks.
+Update the response schema, skill references, tests and American English documentation together. Document measurements and limitations. Follow [CTest](https://cmake.org/cmake/help/latest/module/CTest.html), [GCC warnings](https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html), [Clang sanitizers](https://clang.llvm.org/docs/AddressSanitizer.html) and [GitHub Actions security](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions). Pin Actions by full SHA. Keep validation read-only except for CodeQL security-event uploads. Only the gated release job may attest and publish packages. Never infer publication approval from passing checks.

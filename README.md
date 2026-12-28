@@ -31,13 +31,13 @@ yen scan --game Game.exe --type i32 --value 100 --session player
 yen refine --game Game.exe --session player --value 75
 ```
 
-Before editing, confirm that the last match tracks another change in health. A [live edit](skills/yen/references/sources.md) requires one match and the expected value. You can preview it with `--dry-run` and undo it with `restore` before refining again.
+Before editing, confirm that the last match tracks another change in health. A [live edit](skills/yen/references/sources.md) requires one match and the expected value. You can preview it with `--dry-run` and undo it with `restore` before refining again. **Refining replaces the restore point.**
 
 Use only offline, single-player games you have permission to modify. [Back up your save first.](SECURITY.md)
 
 ## Build and run
 
-**0.2.1 · Private preview.** Build with CMake 3.20+ and a 64-bit C17 compiler. Python 3.10+ enables the CLI tests.
+**Experimental · 0.x.** Build on Linux with CMake 3.20+ and a 64-bit C17 compiler. Python 3.10+ enables the CLI tests.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -58,7 +58,7 @@ cmake --build build-win --parallel
 
 </details>
 
-If you have a preview archive, verify its SHA-256 checksum, extract it, and run `yen.exe doctor --json`.
+If you have an archive, verify its SHA-256 checksum, extract it, and run `yen.exe doctor --json`.
 
 ## Agents and scripts
 
@@ -68,6 +68,6 @@ Start with `yen capabilities --json`. Check the [exit code](skills/yen/reference
 
 ## Contributing
 
-Read the [development guide](AGENTS.md) and [architecture notes](docs/architecture.md). Include a reproducible test with your change. Keep game files, dumps, and sessions private.
+Read the [contribution guide](CONTRIBUTING.md) and [architecture notes](docs/architecture.md). Include a reproducible test with your change. Keep game files, dumps, and sessions private.
 
 [Jojo’s Shenanigans](https://jojo.dev.br/) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
