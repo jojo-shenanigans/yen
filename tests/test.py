@@ -123,6 +123,15 @@ with tempfile.TemporaryDirectory() as directory:
     run('capabilities --no-path', 2)
     for command in caps['commands']:
         assert run(command+' --help')['usage']
+    injection = '$(touch injected)'
+    disguised = Path(directory, f'yen-{injection}.yen')
+    disguised.write_bytes(b'write --value 42')
+    assert run('session list')['sessions'] == []
+    run(f'session show --session "{injection}"', 2)
+    run(f'scan --input initial.bin --session "{injection}" --type i32 --value 100', 2)
+    assert disguised.read_bytes() == b'write --value 42'
+    assert not Path(directory, 'injected').exists()
+    disguised.unlink()
     run('bad', 2)
     run('read --bad', 2)
     run('read --input missing', 3)
