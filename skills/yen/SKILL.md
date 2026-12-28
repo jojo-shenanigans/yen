@@ -12,7 +12,7 @@ Inspect file provenance, size and layout. For counts use `scan --session NAME --
 Resume with `session history`, then `session health` with the source. For live monitoring use [watch or wait](references/commands.md) once. For live refinements separate invalidated_candidates from filtered losses using [commands](references/commands.md).
 
 - Zero — report and stop.
-- Many — for balances [capture a baseline](references/commands.md) before the first action, then record and suggest. Otherwise ask for a distinguishing change.
+- Many — for balances [baseline before play, record, suggest, relate or discover](references/commands.md). Reserve a validation event. Otherwise ask for a distinguishing change.
 - One — seek independent confirmation. A match grants no permission.
 
 Before authorized edits follow [file workflow](references/workflows.md) or [live checks](references/sources.md). Preserve originals, verify expectations, dry-run and read back. Report uncertainty.

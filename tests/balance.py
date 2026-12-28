@@ -7,9 +7,10 @@ ACTIONS = (('start', 0), ('spend', 10), ('spend', 15), ('idle', 0), ('earn', 34)
 HOLDOUT = ('spend', 5)
 
 
-def replay(directory, seed=None, *, collection=False, unavailable=False, validate=False, actions=ACTIONS):
+def replay(directory, seed=None, *, collection=False, unavailable=False, validate=False,
+           actions=ACTIONS, initial_spent=7, mirror=False, decoy=False, cache=False):
     rng = random.Random(seed)
-    earned, purchases = 40, [7]
+    earned, purchases = 33 + initial_spent, [initial_spent]
     indices = rng.sample(range(128), 12)
     actions = actions + ((HOLDOUT,) if validate else ())
     for turn, (event, amount) in enumerate(actions):
@@ -20,9 +21,13 @@ def replay(directory, seed=None, *, collection=False, unavailable=False, validat
         spent = sum(purchases)
         display = earned - spent
         # A refreshed copy loses its earlier match. Another tracks the entire trace.
-        fields = [display, display, display + int(event == 'idle'), 33, 33 - (spent - 7)]
+        fields = [display, display, display + int(event == 'idle'), 33, 33 - (spent - initial_spent)]
         if not unavailable:
             fields += [earned, 0, *purchases] if collection else [earned, spent]
+        if mirror or cache:
+            fields += [earned + 100, spent + 100]
+        if decoy:
+            fields.append(spent - (amount if turn == len(actions)-1 else 0))
         words = [0] * 128
         for index, value in zip(indices, fields):
             words[index] = value

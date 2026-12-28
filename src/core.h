@@ -74,4 +74,17 @@ bool yen_balances(const char *, size_t, Series *);
 bool yen_series(const Candidates *const *, size_t, bool, size_t, Series *);
 Check yen_relation(const Event *, size_t, const Series *, const Series *, const Series *);
 Check yen_expected(const Event *, size_t, const Series *, const Series *, bool, Series *);
+enum { EXPLANATION_LIMIT = 8, DISCOVERY_MAX = 65536 };
+typedef struct {
+    size_t earned_id, spent_id;
+    int32_t earned, spent, validation;
+} Explanation;
+enum search_stop { SEARCH_DONE, NEED_EVENTS, CANDIDATE_CAP, PAIR_CAP, DEADLINE };
+typedef struct {
+    size_t examined, pairs, rejected, survivors;
+    enum search_stop stop;
+    Explanation examples[EXPLANATION_LIMIT];
+} Discovery;
+bool yen_discover(const Candidates *const *, size_t, bool, const Event *, const Series *, size_t,
+                  size_t, bool (*)(void *), void *, Discovery *);
 #endif

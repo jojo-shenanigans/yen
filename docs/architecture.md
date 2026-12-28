@@ -89,3 +89,21 @@ time, source identity and layout. Game locations must remain a subset with match
 allocation bases. Groups walks at most eight ordered lists of 65,536 locations
 using one cursor per list. A gap in the stored sequence fails the comparison.
 Equal-length files still require independent provenance checks.
+
+## Relationship discovery
+
+Both commands read one validated behavioral trace and never open the target.
+IDs count from one in baseline order. Game samples must keep the same address
+and allocation. Missing locations are excluded and counted as expired.
+Subtraction and inverse operations use widened intermediates and reject results
+outside signed i32. The event model covers independent positive gains and
+purchases with optional idle periods. It cannot reconstruct a sum over a collection.
+
+Experimental discovery sorts no raw memory and evaluates no user expressions.
+It partitions candidates by training behavior, then visits eligible pairs in
+baseline order. One allocation holds at most 65,536 series (2.5 MiB on the
+supported 64-bit ABI) beyond the eight bounded frames. The single-threaded
+search checks its elapsed-time budget every 128 candidates and pairs. The
+default is 5 seconds, with a 60-second maximum. Deadlines are cooperative
+and include loading. Blocking file operations can overrun them. Timeout during
+loading returns the usual error. Timeout during search reports partial work.

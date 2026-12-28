@@ -2,7 +2,32 @@
 #undef NDEBUG
 #include <assert.h>
 #include <string.h>
+static bool stop_now(void *ctx) { return ctx != NULL; }
+static void test_sparse_discovery(void) {
+    Location loc[] = {{4096, 4096}, {4100, 4096}, {4104, 4096}};
+    int32_t values[][3] = {{0, 33, 0}, {0, 33, 25}, {0, 67, 25}, {0, 67, 30}};
+    Candidates samples[4];
+    const Candidates *frames[4];
+    for (size_t i = 0; i < 4; i++) {
+        size_t skip = i ? 1 : 0;
+        samples[i] = (Candidates){(byte *)(loc + skip), (byte *)(values[i] + skip), 3 - skip};
+        frames[i] = &samples[i];
+    }
+    Event events[4] = {{0}, {.action = SPEND}, {.action = EARN}, {.action = SPEND}};
+    Series balances = {{33, 8, 42, 37}};
+    Discovery d;
+    assert(yen_discover(frames, 4, true, events, &balances, 3, 1, stop_now, &d, &d));
+    assert(d.stop == DEADLINE && !d.pairs);
+    assert(yen_discover(frames, 4, true, events, &balances, 3, 1, NULL, NULL, &d));
+    assert(d.survivors == 1 && d.examples[0].earned_id == 2 && d.examples[0].spent_id == 3);
+    assert(d.examples[0].earned == 67 && d.examples[0].spent == 25);
+    events[1].action = UNKNOWN;
+    assert(yen_discover(frames, 4, true, events, &balances, 3, 1, NULL, NULL, &d));
+    assert(d.stop == NEED_EVENTS && !d.survivors);
+    assert(!yen_discover(frames, 4, true, events, &balances, 3, DISCOVERY_MAX + 1, NULL, NULL, &d));
+}
 int main(void) {
+    test_sparse_discovery();
     Pattern p;
     assert(yen_pattern("?? a? ?B", true, &p) && yen_match(&p, (const byte *)"x\xab\x0b", 3));
     assert(!yen_match(&p, (const byte *)"", 0));

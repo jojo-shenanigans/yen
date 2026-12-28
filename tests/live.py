@@ -83,6 +83,8 @@ with tempfile.TemporaryDirectory() as directory:
     check("record --session bounded --event unknown", target)
     assert check("groups --session range", [])["groups"]["synchronized"] >= 1
     assert check("groups --session bounded", [])["coverage"] == "partial"
+    discovery = check("discover --session bounded --balance 100,75", [])
+    assert discovery["coverage"] == "partial" and discovery["verdict"] == "inconclusive"
     check("write --session bounded --expect 75 --value 90 --dry-run", target, 7)
     assert narrowed["total_matches"] == 1 and narrowed["matches"][0]["value"] == "75"
     invalidated = narrowed["invalidated_candidates"]

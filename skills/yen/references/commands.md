@@ -94,3 +94,16 @@ permission to write from arithmetic agreement.
 With one known operand omit the other ID. Limit baseline slots with --candidates
 (1–65536, default 65536). Treat computed as a prediction only. Use observed_ids
 and survivors for evidence. Stop on ties, partial coverage or no surviving fit.
+
+### Experimental balance discovery
+
+When neither operand is known, capture a baseline and record each action,
+including idle refreshes. Keep one separate gain or purchase for validation.
+Use `yen discover --session points --balance 33,23,8,8,42,37 --json` with the
+actual displayed sequence. No addresses are needed. The default caps are
+65,536 candidates, 4,096 pairs and 5,000 ms. Set --candidates and --pairs to
+1–65,536 and --timeout to 1–60,000 ms.
+
+Report coverage, truncation, ties and validation failures. Treat every surviving
+pair as an observed explanation. A cache may be the only fit. Never use an ID
+as an address, a write target or evidence of persistence. Stop if inconclusive.

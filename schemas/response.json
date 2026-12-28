@@ -19,6 +19,7 @@
         "groups",
         "suggest",
         "relate",
+        "discover",
         "scan",
         "matches",
         "refine",
@@ -64,6 +65,10 @@
         "examined":{"type":"integer","minimum":0,"maximum":65536},
         "holdout_rejections":{"type":"integer","minimum":0,"maximum":65536},
         "survivors":{"type":"integer","minimum":0,"maximum":65536},
+        "persistence":{"const":"unknown"},
+        "stop":{"enum":["missing_baseline","complete","need_events","candidate_limit","pair_limit","timeout"]},
+        "pairs_checked":{"type":"integer","minimum":0,"maximum":65536},
+        "explanations":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["earned_id","spent_id","earned","spent","validation_balance"],"properties":{"earned_id":{"type":"integer","minimum":1,"maximum":65536},"spent_id":{"type":"integer","minimum":1,"maximum":65536},"earned":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"spent":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"validation_balance":{"type":"integer","minimum":-2147483648,"maximum":2147483647}}}},
         "pid": {"type":"integer","minimum":1,"maximum":4294967295},
         "addressing": {"const":"absolute"},
         "value": {"type":"string"},
@@ -184,6 +189,15 @@
         {"if":{"properties":{"command":{"const":"groups"}}},"then":{"properties":{"result":{"required":["coverage","retained","excluded","expired","groups","events"]}}}},
         {"if":{"properties":{"command":{"const":"suggest"}}},"then":{"properties":{"result":{"required":["coverage","retained","excluded","next","reason"]}}}},
         {"if":{"properties":{"command":{"const":"relate"}}},"then":{"properties":{"result":{"required":["verdict","fit_frames","holdout","uniqueness"]}}}},
+        {
+          "if":{"properties":{"command":{"const":"discover"}}},
+          "then":{"properties":{"result":{
+            "required":["coverage","retained","excluded","verdict","uniqueness","persistence","stop","truncated","expired","examined","pairs_checked","holdout_rejections","survivors","explanations"],
+            "if":{"properties":{"verdict":{"const":"consistent"}}},
+            "then":{"properties":{"coverage":{"const":"complete"},"stop":{"const":"complete"},"expired":{"const":0},"truncated":{"const":false},"survivors":{"minimum":1},"explanations":{"minItems":1}}},
+            "else":{"properties":{"verdict":{"const":"inconclusive"}}}
+          }}}
+        },
         {"if":{"properties":{"command":{"enum":["help"]}}},"then":{"properties":{"result":{"required":["usage"]}}}},
         {"if":{"properties":{"command":{"enum":["version"]}}},"then":{"properties":{"result":{"required":["version"]}}}},
         {

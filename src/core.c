@@ -456,3 +456,88 @@ Check yen_expected(const Event *events, size_t n, const Series *balance, const S
     return yen_relation(events, n, balance, missing_earned ? expected : known,
                         missing_earned ? known : expected);
 }
+
+typedef struct {
+    size_t id;
+    Series samples;
+} Operand;
+
+// Test eligibility only on the training prefix. The last sample can only reject a fit.
+static bool eligible_role(const Event *events, size_t n, const Series *s, enum action role) {
+    for (size_t i = 1; i < n - 1; i++)
+        if (!role_step(s, i, &events[i], role))
+            return false;
+    return true;
+}
+bool yen_discover(const Candidates *const *frames, size_t n, bool game, const Event *events,
+                  const Series *balance, size_t candidates, size_t pairs, bool (*cancel)(void *),
+                  void *ctx, Discovery *out) {
+    if (n > FRAME_LIMIT || !candidates || candidates > DISCOVERY_MAX || !pairs ||
+        pairs > DISCOVERY_MAX)
+        return false;
+    *out = (Discovery){.stop = NEED_EVENTS};
+    if (n < 4 || (events[n - 1].action != EARN && events[n - 1].action != SPEND))
+        return true;
+    bool gain = false, purchase = false;
+    for (size_t i = 1; i < n - 1; i++) {
+        if (events[i].action == EARN)
+            gain = true;
+        else if (events[i].action == SPEND)
+            purchase = true;
+        else if (events[i].action != IDLE)
+            return true;
+    }
+    if (!gain || !purchase)
+        return true;
+    size_t count = frames[0]->count < candidates ? frames[0]->count : candidates;
+    out->stop = count < frames[0]->count ? CANDIDATE_CAP : SEARCH_DONE;
+    if (!count)
+        return true;
+    Operand *pool = calloc(count, sizeof *pool);
+    if (!pool)
+        return false;
+    // Independent gains and purchases make the two roles disjoint.
+    size_t earned = 0, spent = count;
+    for (size_t i = 0; i < count; i++) {
+        if (i % 128 == 0 && cancel && cancel(ctx)) {
+            out->stop = DEADLINE;
+            goto done;
+        }
+        Operand op = {.id = i + 1};
+        out->examined++;
+        if (!yen_series(frames, n, game, op.id, &op.samples))
+            continue;
+        if (eligible_role(events, n, &op.samples, EARN))
+            pool[earned++] = op;
+        else if (eligible_role(events, n, &op.samples, SPEND))
+            pool[--spent] = op;
+    }
+    for (size_t i = 0; i < earned && spent < count; i++) {
+        for (size_t j = count; j > spent; j--) {
+            if (out->pairs == pairs) {
+                out->stop = PAIR_CAP;
+                goto done;
+            }
+            if (out->pairs % 128 == 0 && cancel && cancel(ctx)) {
+                out->stop = DEADLINE;
+                goto done;
+            }
+            const Operand *a = &pool[i], *b = &pool[j - 1];
+            out->pairs++;
+            Check fit = yen_relation(events, n, balance, &a->samples, &b->samples);
+            if (fit.verdict != CONSISTENT) {
+                if (fit.frame == n)
+                    out->rejected++;
+                continue;
+            }
+            if (out->survivors < EXPLANATION_LIMIT)
+                out->examples[out->survivors] =
+                    (Explanation){a->id, b->id, a->samples.value[n - 2], b->samples.value[n - 2],
+                                  balance->value[n - 1]};
+            out->survivors++;
+        }
+    }
+done:
+    free(pool);
+    return true;
+}

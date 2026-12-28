@@ -48,6 +48,7 @@ static const Command commands[] = {
     {"snapshot", INPUT " output "},
     {"baseline", SESSION_OPTS " game " INPUT " candidates timeout "},
     {"record", SESSION_OPTS " game " INPUT " event amount timeout "},
+    {"discover", SESSION_OPTS " balance candidates pairs timeout "},
     {"relate", SESSION_OPTS " balance earned spent candidates timeout "},
     {"suggest", SESSION_OPTS " timeout "},
     {"groups", SESSION_OPTS " timeout "},
@@ -784,7 +785,6 @@ static int summarize(const Args *a, Trace *trace, Work *w) {
     printf("]");
     return OK;
 }
-enum { EXPLANATION_LIMIT = 8 };
 static void print_check(Check check, size_t n, const char *uniqueness) {
     const char *labels[] = {"inconclusive", "consistent", "contradicted", "overflow"};
     printf("\"verdict\":\"%s\",\"fit_frames\":%zu,\"holdout\":%zu,\"uniqueness\":\"%s\"",
@@ -879,15 +879,67 @@ static int relate(const Args *a, const Trace *trace, Work *w) {
         print_check(check, n, "untested");
     return OK;
 }
+static int discover(const Args *a, const Trace *trace, Work *w) {
+    size_t n = trace->count, candidates, pairs;
+    Series balance = {0};
+    if (!number(a, "candidates", DISCOVERY_MAX, DISCOVERY_MAX, &candidates) || !candidates ||
+        !number(a, "pairs", 4096, DISCOVERY_MAX, &pairs) || !pairs ||
+        (n && !yen_balances(get(a, "balance"), n, &balance)))
+        return ARGS;
+    const Candidates *frames[FRAME_LIMIT] = {0};
+    for (size_t i = 0; i < n; i++)
+        frames[i] = &trace->frames[i].set;
+    Discovery result;
+    if (!yen_discover(frames, n, trace->frames[0].h.version >= 2, trace->behavior.events, &balance,
+                      candidates, pairs, expired, w, &result))
+        return LIMIT;
+    if (expired(w))
+        result.stop = DEADLINE;
+    if (a->quiet)
+        return OK;
+    size_t lost = n ? frames[0]->count - frames[n - 1]->count : 0;
+    bool complete = result.stop == SEARCH_DONE && !lost && equal(trace->base.event, "baseline");
+    const char *stops[] = {"complete", "need_events", "candidate_limit", "pair_limit", "timeout"};
+    if (n)
+        coverage(&trace->frames[0], &trace->base);
+    else
+        printf("\"coverage\":\"missing\",\"retained\":0,\"excluded\":null");
+    printf(",\"verdict\":\"%s\",\"uniqueness\":\"%s\",\"persistence\":\"unknown\",\"stop\":\"%s\","
+           "\"truncated\":%s",
+           complete && result.survivors ? "consistent" : "inconclusive",
+           result.survivors > 1           ? "tied"
+           : complete && result.survivors ? "within_capture"
+                                          : "unknown",
+           n ? stops[result.stop] : "missing_baseline",
+           result.stop >= CANDIDATE_CAP ? "true" : "false");
+    printf(",\"expired\":%zu,\"examined\":%zu,\"pairs_checked\":%zu,\"holdout_rejections\":%zu,"
+           "\"survivors\":%zu,\"explanations\":[",
+           lost, result.examined, result.pairs, result.rejected, result.survivors);
+    for (size_t i = 0; i < result.survivors && i < EXPLANATION_LIMIT; i++) {
+        const Explanation *e = &result.examples[i];
+        printf("%s{\"earned_id\":%zu,\"spent_id\":%zu,\"earned\":%" PRId32 ",\"spent\":%" PRId32
+               ",\"validation_balance\":%" PRId32 "}",
+               i ? "," : "", e->earned_id, e->spent_id, e->earned, e->spent, e->validation);
+    }
+    printf("]");
+    return OK;
+}
 static int behavior_command(const Args *a, Work *w, const char *dir, const char *name) {
     if (!number(a, "timeout", 5000, 60000, &w->timeout) || !w->timeout)
         return ARGS;
     Trace trace = {0};
     int e = read_trace(&trace, dir, name, w);
-    if (!e)
-        e = equal(a->cmd->name, "relate")   ? relate(a, &trace, w)
-            : equal(a->cmd->name, "record") ? record(a, w, dir, name, &trace)
-                                            : summarize(a, &trace, w);
+    if (!e) {
+        const char *cmd = a->cmd->name;
+        if (equal(cmd, "discover"))
+            e = discover(a, &trace, w);
+        else if (equal(cmd, "relate"))
+            e = relate(a, &trace, w);
+        else if (equal(cmd, "record"))
+            e = record(a, w, dir, name, &trace);
+        else
+            e = summarize(a, &trace, w);
+    }
     for (size_t i = 0; i < FRAME_LIMIT; i++) {
         free(trace.frames[i].set.bits);
         free(trace.frames[i].set.values);
@@ -1202,10 +1254,10 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "list"))
         return yen_list(dir, a->quiet);
-    if (includes(" baseline forget record groups suggest relate ", cmd)) {
+    if (includes(" baseline forget record groups suggest relate discover ", cmd)) {
         if (!name || !yen_name(name))
             return ARGS;
-        if (includes(" record groups suggest relate ", cmd))
+        if (includes(" record groups suggest relate discover ", cmd))
             return behavior_command(a, w, dir, name);
         return equal(cmd, "forget") ? forget(a, dir, name) : baseline(a, w, dir, name);
     }

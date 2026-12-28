@@ -120,3 +120,18 @@ A tied result preserves ambiguity. within_capture is limited to the sampled data
 No match, excluded candidates, expired locations or a truncated search leave
 the result inconclusive. examined counts baseline slots visited, including the
 known ID. A failed prerequisite returns the check verdict without an ID list.
+
+## Experimental pair search
+
+Discover reads only saved frames. It returns at most eight explanations in
+baseline order. Each includes both IDs, the observed operand values immediately
+before validation and the balance confirmed at the held-out frame. survivors
+counts every validated pair visited. pairs_checked includes rejected pairs.
+holdout_rejections counts training fits that failed the last event. Real false
+positives require independent ground truth. See the [evaluation](performance.md).
+
+Coverage describes capture. The stop field describes the search. truncated
+means a candidate, pair or time budget stopped evaluation. A complete search
+can still be inconclusive because of partial capture, expired locations or
+missing operands. A consistent verdict concerns arithmetic only. Persistence
+is always unknown, even when only one explanation survives.

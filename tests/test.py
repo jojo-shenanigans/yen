@@ -365,10 +365,10 @@ with tempfile.TemporaryDirectory() as directory:
     run('write --session points --game Game.exe --expect 3 --value 5 --dry-run', 7)
 
 
-def capture_trace(rows, events):
+def capture_trace(rows, events, baseline_flags=""):
     for i, (values, label) in enumerate(zip(rows, events, strict=True)):
         Path(directory, f'frame{i}').write_bytes(struct.pack(f'<{len(values)}i', *values))
-        command = 'baseline' if not i else 'record --event '+label
+        command = 'baseline'+baseline_flags if not i else 'record --event '+label
         run(command+f' --session proof --input frame{i}')
 
 
@@ -424,5 +424,66 @@ with tempfile.TemporaryDirectory() as directory:
     assert result['verdict']=='inconclusive' and result['observed_ids']==[]
     assert result['computed'][-1]==30
     assert run(one+' --spent 2')['verdict']=='overflow'
+
+
+discover = 'discover --session proof --balance '+balances
+with tempfile.TemporaryDirectory() as directory:
+    assert run(discover)['stop']=='missing_baseline'
+    capture_trace([(e,s,e,s+100,e+100,s if i<5 else 25) for i,(e,s) in enumerate(rows)],events)
+    result = run(discover)
+    assert result['survivors']==3 and result['uniqueness']=='tied'
+    assert result['holdout_rejections']==2 and result['persistence']=='unknown'
+    assert result['pairs_checked']==9
+    assert run(discover+' --pairs 1')['stop']=='pair_limit'
+    partial = run(discover+' --candidates 2')
+    assert partial['stop']=='candidate_limit' and partial['verdict']=='inconclusive'
+    for flags in ('--pairs 0','--pairs 65537','--candidates 0','--timeout 0','--earned 1'):
+        run(discover+' '+flags,2)
+    assert run(discover.replace('42,37','42,36'))['survivors']==0
+    run('matches --session proof',7)
+    run('write --session proof --game Game.exe --expect 75 --value 90 --dry-run',7)
+
+for options in (dict(initial_spent=0), {}, dict(collection=True), dict(unavailable=True),
+                dict(mirror=True), dict(decoy=True), dict(unavailable=True, cache=True)):
+    with tempfile.TemporaryDirectory() as directory:
+        for i,(event,amount,visible) in enumerate(replay(directory,validate=True,**options)):
+            command='record --event '+event if i else 'baseline'
+            if amount:
+                command+=f' --amount {amount}'
+            run(command+f' --session proof --input turn{i}.bin')
+            if i==4:
+                assert run(discover.rsplit(',',1)[0])['stop']=='need_events'
+        result=run(discover)
+        assert result['persistence']=='unknown'
+        if options.get('collection') or options==dict(unavailable=True):
+            assert result['verdict']=='inconclusive' and not result['explanations']
+            continue
+        assert result['survivors']==(2 if options.get('mirror') else 1)
+        assert result['holdout_rejections']==int(options.get('decoy',False))
+        offset=options.get('initial_spent',7)+(100 if options.get('cache') else 0)
+        assert (67+offset,25+offset,37) in {
+            (e['earned'],e['spent'],e['validation_balance']) for e in result['explanations']}
+        for e in result['explanations']:
+            ids=f" --earned {e['earned_id']} --spent {e['spent_id']}"
+            assert run(one+ids)['verdict']=='consistent'
+
+with tempfile.TemporaryDirectory() as directory:
+    capture_trace([(e,)*300+(s,)*300 for e,s in rows], events)
+    result = run(discover)
+    assert result['pairs_checked']==result['survivors']==4096
+    assert result['stop']=='pair_limit' and result['verdict']=='inconclusive'
+    assert len(result['explanations'])==8 and result['truncated']
+    result = run(discover+' --pairs 65536')
+    assert result['survivors']==65536 and len(result['explanations'])==8
+
+with tempfile.TemporaryDirectory() as directory:
+    capture_trace([(e, s, 0) for e, s in rows], events, ' --candidates 2')
+    result = run(discover)
+    assert result['coverage']=='partial' and result['survivors']==1
+    assert result['verdict']=='inconclusive' and result['uniqueness']=='unknown'
+    if validator:
+        for invalid in (dict(result, verdict='consistent'), dict(result, persistence='known')):
+            assert not validator.is_valid(dict(schema_version=1, command='discover',
+                                               ok=True, result=invalid))
 
 print(calls, 'checks including relationship examples passed')

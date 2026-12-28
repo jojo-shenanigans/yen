@@ -120,3 +120,34 @@ and acquisition costs. The table has no envelope, labels or verification result.
 A few known columns cost less to present directly. Search saves output when
 many columns remain and avoids transmitting unrelated values. Byte savings
 depend on value widths, surviving ties and frame count.
+
+## Experimental pair discovery
+
+**Decision for v0.8 — no-go for stabilization.** Keep `discover` read-only and
+experimental. In the cache-only case, a unique pair satisfied every equation
+and the held-out event despite neither field being a persistent source.
+
+Run `python3 benchmarks/relations.py build/yen` to reproduce the following
+counts. Each row uses ten deterministic shuffles of 128 aligned i32 fields,
+six frames and the same reported balances. The evaluator knows the direct
+operands. The CLI sees only the snapshots, action reports and balances.
+
+| Fixture | Direct pairs recovered | Other pairs surviving | Held-out rejections | Inconclusive runs |
+| --- | ---: | ---: | ---: | ---: |
+| Zero starting expenses | 10 | 0 | 0 | 0 |
+| Nonzero starting expenses | 10 | 0 | 0 | 0 |
+| Collection-derived expenses | 0 | 0 | 0 | 10 |
+| Both sources unavailable | 0 | 0 | 0 | 10 |
+| Direct pair and correlated mirror | 10 | 10 | 0 | 0 |
+| Copy diverging on final purchase | 10 | 0 | 10 | 0 |
+| Cache only | 0 | 10 | 0 | 0 |
+
+Other surviving pairs are false positives if interpreted as source identities.
+The mirror adds the same constant to each operand. The held-out purchase cannot
+distinguish this shift. The evaluator counts arithmetic explanations separately
+from source identities. Shuffling tests order dependence, not generalization
+to other games. Require independent evidence of persistence before considering
+a stable source-identification interface.
+
+With both relationship commands available, the four cold agent replays used
+929, 855, 855 and 911 tokens (3,550 total, 30.3% below v0.3.1).

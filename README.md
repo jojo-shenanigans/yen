@@ -22,6 +22,14 @@ To keep both possibilities, run `yen session checkpoint --session hp --slot 1 --
 
 You can also [search for byte patterns, compare snapshots, and edit a copy](skills/yen/references/workflows.md). The original file stays intact.
 
+## When the displayed balance is calculated
+
+Before the first purchase, capture a behavioral baseline. Record purchases,
+idle refreshes and an independent gain. Reserve the final action for validation.
+[Check a known relationship or try experimental discovery](skills/yen/references/commands.md).
+A synchronized cache can pass every check. See the [evaluation](docs/performance.md)
+before interpreting a match. Neither command authorizes an edit.
+
 ## In a running game
 
 Replace `Game.exe` with the name of your game’s Windows executable. On Wine or CrossOver, run yen in the same prefix or bottle as the game.
