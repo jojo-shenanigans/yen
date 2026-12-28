@@ -19,3 +19,9 @@ for workflow in Path('.github/workflows').glob('*.y*ml'):
         assert action == './.github/workflows/ci.yml' or re.fullmatch(r'[\w./-]+@[a-f0-9]{40}', action), action
     runners = re.findall(r'^\s*runs-on:\s*(.+)$', text, re.MULTILINE)
     assert runners and all(runner.startswith('ubuntu-') for runner in runners), workflow
+    if workflow.stem in ('ci', 'codeql'):
+        expected = 'permissions:\n  contents: read\n'
+        if workflow.stem == 'codeql':
+            expected += '  security-events: write\n'
+        assert re.search(re.escape(expected) + r'^[a-z-]+:', text, re.MULTILINE), workflow
+        assert len(re.findall(r'^\s*permissions:', text, re.MULTILINE)) == 1, workflow

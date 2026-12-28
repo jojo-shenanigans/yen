@@ -56,3 +56,17 @@ in one test and on the second sample in another. These are controlled results.
 Startup, translation, clock resolution and scheduling can delay real reads.
 The reported window excludes launcher startup. Console signal forwarding
 depends on the launcher. Forced termination may leave no final JSON.
+
+## Local release rehearsal
+
+Start with two independent clean Linux checkouts of the same commit and
+identical compilers. Run the native and Wine validation steps in ci.yml.
+In each Windows build run `bash tests/package.sh` under Wine. This checks
+archive integrity, local links, imports, binary reproducibility, skill parity
+and the installed workflow against synthetic files. Compare the two checksum
+manifests with cmp and run sha256sum -c in both dist directories. Require
+identical SOURCE.txt entries matching the tested commit. Run tests/docs.py
+for pinned actions and validation permissions. Record CrossOver separately.
+Keep packages local. On failure discard the build and return to the previous
+trusted binary and matching skill. Preserve original files and isolate session
+state before downgrading. A binary downgrade cannot undo a game edit.
