@@ -220,6 +220,9 @@ int yen_fetch(const char *path, State *s) {
     FILE *f = open_file(path, false);
     if (!f)
         return SESSION;
+    return yen_decode_session(f, s);
+}
+int yen_decode_session(FILE *f, State *s) {
     Header *h = &s->h;
     int status = CORRUPT;
     if (fread(h, sizeof *h, 1, f) != 1 || (h->version != 1 && h->version != 2) ||

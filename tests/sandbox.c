@@ -22,10 +22,14 @@ int main(int argc, char **argv) {
         printf("%lu 0x%llx\n", GetCurrentProcessId(), (unsigned long long)(uintptr_t)data);
         fflush(stdout);
         int damaged = 0;
-        for (int i = 0; i < 1200; i++) {
+        for (int i = 0; i < 3600; i++) {
             Sleep(50);
             if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
                 break;
+            if (damaged == 1 && GetFileAttributesA("spend.fixture") != INVALID_FILE_ATTRIBUTES) {
+                *(volatile unsigned char *)(data + 256) = 70;
+                damaged = 2;
+            }
             if (!damaged && GetFileAttributesA("damage.fixture") != INVALID_FILE_ATTRIBUTES) {
                 if (!VirtualFree((void *)temporary, 4096, MEM_DECOMMIT))
                     return 1;

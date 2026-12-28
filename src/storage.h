@@ -1,6 +1,7 @@
 #ifndef YEN_STORAGE_H
 #define YEN_STORAGE_H
 #include "core.h"
+#include <stdio.h>
 enum {
     OK,
     IO,
@@ -47,6 +48,8 @@ int yen_load(const char *, Source *);
 int yen_save(const char *, Source *);
 int yen_live(Source *, const Identity *);
 int yen_store(const char *, State *, bool);
+/* Consumes and closes the stream, including on failure. */
+int yen_decode_session(FILE *, State *);
 int yen_fetch(const char *, State *);
 int yen_list(const char *, bool);
 int yen_delete(const char *);
