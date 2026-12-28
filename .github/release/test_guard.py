@@ -44,6 +44,30 @@ class ReleaseTests(unittest.TestCase):
                     guard.main()
                 command.assert_not_called()
 
+    def test_version_channels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "tests").mkdir()
+            script = root / "tests/version.py"
+            script.write_bytes((HERE.parents[1] / "tests/version.py").read_bytes())
+
+            def check(value, tag):
+                (root / "src/version.h").write_text(f'#define YEN_VERSION "{value}"\n')
+                return subprocess.run(["python3", script, "--channel", tag], capture_output=True, text=True)
+
+            for value, channel in [("1.2.3", "stable"), ("0.0.0+linux-x64.001", "stable"),
+                                   ("1.2.3-beta.1", "prerelease"), ("1.2.3-rc.0+build.01", "prerelease"),
+                                   ("1.2.3-01a", "prerelease")]:
+                result = check(value, "v" + value)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), channel)
+                self.assertEqual(subprocess.check_output(["python3", script], text=True).strip(), value)
+            self.assertNotEqual(check("1.2.3-rc.1", "v1.2.3").returncode, 0)
+            for value in ("01.2.3", "1.02.3", "1.2.03", "1.2", "1.2.3-", "1.2.3-rc.01",
+                          "1.2.3-rc..1", "1.2.3+a/b", "1.2.3+", "1.2.3-rc_1", "1.2.3-" + "a" * 123):
+                self.assertNotEqual(check(value, "v" + value).returncode, 0, value)
+
     def test_verified_tag(self):
         self.check(True)
 

@@ -39,8 +39,13 @@ files. Investigate before starting another run. Never replace the expected hash.
 
 ## Authorizing a release
 
-Only v0.3.0 uses [reviewed notes](v0.3.0.md) and becomes Latest.
-Other versions default to prereleases with generated notes.
+Use a lowercase v followed by the exact SemVer in src/version.h (up to
+128 ASCII characters excluding v). A stable tag such as v1.2.3 becomes
+Latest. A prerelease such as v1.2.3-rc.1 is marked as a prerelease.
+Build metadata such as +build.7 does not affect the channel. Both channels
+use generated notes. Check the channel locally with
+`python3 tests/version.py --channel "v$(python3 tests/version.py)"`.
+The [reviewed v0.3.0 notes](v0.3.0.md) remain historical.
 
 1. Update src/version.h, skill compatibility and CHANGELOG.md through a signed
    PR. Rehearse the merged revision. Confirm that the main ruleset requires CodeQL
@@ -51,7 +56,7 @@ Other versions default to prereleases with generated notes.
    secret. Use a short-lived token scoped to yen with repository Variables read
    and no write access. The live [variable endpoint](https://docs.github.com/en/rest/actions/variables#get-a-repository-variable)
    needs this permission. Missing or revoked access blocks distribution.
-3. Only with explicit owner approval, sign an annotated vX.Y.Z tag at the
+3. Only with explicit owner approval, sign an annotated version tag at the
    reviewed main SHA using the SSH key in .github/release/allowed_signers.
    Verify the local tag and version before pushing. Verify the remote signature.
    A key rotation requires a separate reviewed change before signing.
