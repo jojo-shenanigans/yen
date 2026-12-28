@@ -1,4 +1,4 @@
-#include <stdint.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
             return 1;
         temporary[0] = 100;
         temporary[1] = 176402833;
-        printf("%lu 0x%llx\n", GetCurrentProcessId(), (unsigned long long)(uintptr_t)data);
+        printf("%" PRIu32 " 0x%" PRIxPTR "\n", (uint32_t)GetCurrentProcessId(), (uintptr_t)data);
         fflush(stdout);
         int damaged = 0;
         for (int i = 0; i < 3600; i++) {
