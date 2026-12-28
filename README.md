@@ -60,7 +60,7 @@ cmake --build build-win --parallel
 
 ## Install from a release
 
-Look for **v0.3.1** on [Releases](https://github.com/jojo-shenanigans/yen/releases). If it isn't listed yet, build from source above.
+Open the [yen v0.3.1 release](https://github.com/jojo-shenanigans/yen/releases/tag/v0.3.1) to download the Windows x64 CLI and standalone skill.
 
 Download both ZIPs and `yen-0.3.1-checksums.txt` into an empty directory. Verify the manifest and both archives before extracting them.
 

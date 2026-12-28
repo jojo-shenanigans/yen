@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 · Unreleased
+## 0.3.1 · 2026-12-28
 
 - Accept explicit `--source dump` for file writes and restores.
 - Report `IO_ERROR` (exit 1) for directory inputs on Windows, matching POSIX.
