@@ -13,6 +13,8 @@
         "doctor",
         "capabilities",
         "inspect",
+        "baseline",
+        "forget",
         "scan",
         "matches",
         "refine",
@@ -152,6 +154,8 @@
     "if": {"properties":{"result":{"required":["usage"]}}},
     "else": {
       "allOf": [
+        {"if":{"properties":{"command":{"const":"baseline"}}},"then":{"properties":{"result":{"required":["coverage","retained","excluded"]}}}},
+        {"if":{"properties":{"command":{"const":"forget"}}},"then":{"properties":{"result":{"required":["removed"]}}}},
         {"if":{"properties":{"command":{"enum":["help"]}}},"then":{"properties":{"result":{"required":["usage"]}}}},
         {"if":{"properties":{"command":{"enum":["version"]}}},"then":{"properties":{"result":{"required":["version"]}}}},
         {

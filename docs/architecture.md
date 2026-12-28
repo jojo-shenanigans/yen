@@ -74,3 +74,12 @@ Only the reported action, amount and displayed balance belong in the agent reque
 Replay 33 → 23 → 8, refresh, then earn 34 to reach 42. Generate the final purchase
 only during validation. The evaluator checks direct, mirrored, noisy, collection
 and unavailable variants independently of the agent.
+
+Behavioral frames use exclusive checkpoint files named yen-NAME.bN.yen,
+separate from searchable and editable sessions. Use one writer per private
+directory. Frames contain sensitive sampled values. Eight 8 MiB slots cap
+retention at 64 MiB per name. File inputs and explicit runtime ranges are
+limited to 16 MiB. The default --candidates ceiling is 65,536 aligned i32
+locations in ascending order and can be lowered. A named game stops at that
+ceiling and conservatively reports partial coverage. The cooperative --timeout
+defaults to 5,000 ms (1–60,000). Blocking I/O can overrun it.

@@ -81,14 +81,14 @@ static FILE *open_file(const char *path, bool write) {
     return f;
 #endif
 }
-int yen_load(const char *path, Source *s) {
+int yen_load(const char *path, Source *s, size_t limit) {
     FILE *f = open_file(path, false);
     if (!f)
         return failure();
     int result = IO;
     if (!fseek(f, 0, SEEK_END)) {
         long n = ftell(f);
-        if (n > YEN_MAX)
+        if (n > YEN_MAX || (n >= 0 && (size_t)n > limit))
             result = LIMIT;
         else if (n >= 0 && !fseek(f, 0, SEEK_SET)) {
             s->size = (size_t)n;

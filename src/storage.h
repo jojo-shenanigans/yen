@@ -36,7 +36,7 @@ typedef struct {
 typedef struct {
     Header h;
     Candidates set;
-    size_t invalidated_candidates;
+    size_t invalidated_candidates, candidate_limit;
 } State;
 // Version 3 reuses the redundant image hash word. The image identity remains in id.base.
 static inline uint64_t yen_expired_total(const Header *h) { return h->version == 3 ? h->hash : 0; }
@@ -53,7 +53,7 @@ typedef struct {
 int yen_game_observe(const char *, uint64_t, const State *, const Query *, const byte *,
                      Observation *);
 int yen_game_edit(const char *, uint64_t, const State *, const byte *, const byte *, bool);
-int yen_load(const char *, Source *);
+int yen_load(const char *, Source *, size_t);
 int yen_save(const char *, Source *);
 int yen_live(Source *, const Identity *);
 enum { CHECKPOINT_SLOTS = 8, CHECKPOINT_BYTES = 8388608, CHECKPOINT_COUNT = 65536 };

@@ -64,3 +64,11 @@ Check capabilities before using these commands with older binaries.
 - Run `session diff --slot 1 --limit 0` for counts against the active session. Add --to 2 to compare against a later checkpoint. Page changed values with --skip and a positive --limit.
 - Run `session fork --slot 1 --as bank --unchanged` with a fresh source to keep the unchanged candidates in a new session. Standard refinement filters apply. Omitting the filter keeps every eligible candidate. The new observation becomes the branch restore point.
 - Delete each retained slot explicitly with `session delete --slot 1` before deleting its parent. Branches have independent lifetimes. There is no automatic eviction.
+
+## Behavioral baseline
+
+Before the first action, optionally run `yen baseline --session points --game Game.exe --json`.
+Use --input or a verified runtime range instead for a known snapshot. Keep running
+the normal typed search independently. Without a source, baseline reports coverage.
+Missing or partial evidence cannot rule out a source. Keep the directory private.
+Run `yen forget --session points --json` to remove behavioral frames only.

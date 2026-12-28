@@ -71,3 +71,10 @@ Diff reports changed, unchanged, filtered and expired counts. Their sum is
 the earlier count. The standard matches page lists only changed locations
 with their later values. Incompatible observations return STALE_SOURCE.
 Fork returns the new session name and a standard matches page.
+
+## Behavioral coverage
+
+Baseline reports retained aligned little-endian i32 candidates, coverage
+(complete, partial or missing) and excluded candidates (null when unknown).
+Complete applies only to the selected source and representation. No candidate
+bytes or addresses appear in this response. Forget returns the removed count.

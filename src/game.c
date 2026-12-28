@@ -137,6 +137,11 @@ static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
         for (size_t offset = 0; offset < info.RegionSize;) {
             size_t remaining = info.RegionSize - offset;
             size_t size = remaining > CHUNK ? CHUNK : remaining;
+            if (batch->state->candidate_limit) {
+                size_t left = batch->state->candidate_limit - batch->state->set.count;
+                if (size > left * q.width)
+                    size = left * q.width;
+            }
             batch->base = base + offset;
             SIZE_T got = 0;
             if (!ReadProcessMemory(process, (const void *)(uintptr_t)batch->base, buffer, size,
@@ -148,6 +153,9 @@ static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
             Candidates hits = {0};
             if (!yen_scan(&q, (Buffer){buffer, size}, NULL, &hits, append, batch))
                 return cancelled(batch) ? TIMEOUT : LIMIT;
+            if (batch->state->candidate_limit &&
+                batch->state->set.count == batch->state->candidate_limit)
+                return OK;
             if (size == remaining)
                 break;
             // Leave incomplete fields for the next chunk when scanning unaligned values.

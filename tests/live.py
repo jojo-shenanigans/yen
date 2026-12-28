@@ -55,6 +55,9 @@ with tempfile.TemporaryDirectory() as directory:
     child, source = start(directory)
     target = ["--game", "yen-sandbox.exe", "--pid", source[3]]
     game = [*target, "--session", "health"]
+    limited = check("baseline --session bounded --candidates 128", target)
+    assert limited == dict(coverage="partial", retained=128, excluded=None)
+    assert check("baseline --session range", source)["retained"] == 128
     first = check("scan --type i32 --value 100 --limit 0", game)
     assert first["total_matches"] >= 3
     check("watch", game, 16)

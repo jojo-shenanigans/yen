@@ -1,5 +1,5 @@
 """Exercise the installed command contract in a fresh, private directory."""
-from balance import check_fixture
+from balance import check_fixture, replay
 from version import version
 import json
 import os
@@ -274,3 +274,30 @@ with tempfile.TemporaryDirectory() as directory:
     assert Path(directory, 'restored.bin').read_bytes() == Path(directory, 'damaged.bin').read_bytes()
     assert run('scan --input initial.bin --type u8 --value 255 --end 16')['total_matches']==0
     print(calls, 'checks including skill examples passed')
+
+with tempfile.TemporaryDirectory() as directory:
+    reports = list(replay(directory))
+    baseline = 'baseline --session points'
+    assert run(baseline) == dict(coverage='missing', retained=0, excluded=None)
+    run(baseline+' --input turn0.bin --candidates 65537', 2)
+    run(baseline+' --input turn0.bin --timeout 0', 2)
+    run(baseline+' --input turn0.bin --candidates 0', 2)
+    result = run(baseline+' --input turn0.bin')
+    assert result == dict(coverage='complete', retained=128, excluded=0)
+    assert run(baseline) == result
+    run(baseline+' --input turn1.bin', 7)
+    run('matches --session points', 7)
+    assert run('session list')['sessions'] == []
+    display = run('scan --session points --input turn0.bin --type i32 --align 4 --value 33 --limit 0')
+    assert display['total_matches'] == 5
+    evidence = Path(directory, 'yen-points.b1.yen').read_bytes()
+    assert struct.unpack('<128i', evidence[-520:-8]) == struct.unpack(
+        '<128i', Path(directory, 'turn0.bin').read_bytes())
+    assert run('forget --session points')['removed'] == 1
+    assert run('matches --session points --limit 0')['total_matches'] == 5
+    assert run(baseline+' --input turn0.bin --candidates 7') == dict(
+        coverage='partial', retained=7, excluded=121)
+    assert run('forget --session points')['removed'] == 1
+    with Path(directory, 'oversized').open('xb') as f:
+        f.truncate((16 << 20)+1)
+    run(baseline+' --input oversized', 12)
