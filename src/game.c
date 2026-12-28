@@ -439,35 +439,57 @@ int yen_game_observe(const char *name, uint64_t pid, const State *state, const Q
 #endif
 }
 
-int yen_game_edit(const char *name, uint64_t pid, const State *state, const byte *expected,
-                  const byte *replacement, bool dry) {
 #ifdef _WIN32
-    if (state->h.version < 2 || state->set.count != 1 || !state->h.width || state->h.width > 8)
+static int check_field(HANDLE process, const State *state, Location loc, const Pattern *expected) {
+    const void *address = (const void *)(uintptr_t)loc.address;
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQueryEx(process, address, &info, sizeof info) ||
+        !covers(&info, loc, expected->size))
+        return STALE;
+    if (state->h.version == 4) {
+        int e = check_context(process, loc, &state->guard);
+        if (e)
+            return e;
+    }
+    byte value[8];
+    SIZE_T n = 0;
+    if (!ReadProcessMemory(process, address, value, expected->size, &n) || n != expected->size)
+        return UNAVAILABLE;
+    return memcmp(value, expected->data, n) ? MISMATCH : OK;
+}
+#endif
+
+int yen_game_edit(const char *name, uint64_t pid, const State *state, const Pattern *expected,
+                  const Pattern *replacement, bool dry, bool restore, EditReceipt *receipt) {
+    *receipt = (EditReceipt){0};
+    const Header *h = &state->h;
+    if (h->count != 1 || state->set.count != 1)
         return AMBIGUOUS;
-    if (state->h.version == 4)
-        return UNSUPPORTED;
-    Identity identity = state->h.id;
+    if (h->version < 2 || h->version > 4 || !h->id.pid || !h->id.birth || h->big || h->type >= 10 ||
+        h->width != yen_types[h->type].size || h->width > 8 || h->width != expected->size ||
+        h->width != replacement->size ||
+        (h->version == 4 && (!yen_context_type(h) || !yen_valid_delta(state->guard.relative))))
+        return CORRUPT;
+    if (memcmp(state->set.values, restore ? replacement->data : expected->data, h->width))
+        return MISMATCH;
+#ifdef _WIN32
+    Identity identity = h->id;
     HANDLE process = NULL;
     int e = open_game(name, pid, &identity, !dry, &process);
     if (!e) {
         Location loc;
         memcpy(&loc, state->set.bits, sizeof loc);
-        void *address = (void *)(uintptr_t)loc.address;
-        MEMORY_BASIC_INFORMATION info;
-        SIZE_T n = 0;
-        byte value[8];
-        size_t width = state->h.width;
-        if (!VirtualQueryEx(process, address, &info, sizeof info) || !covers(&info, loc, width))
-            e = STALE;
-        else if (!ReadProcessMemory(process, address, value, width, &n) || n != width)
-            e = UNAVAILABLE;
-        else if (memcmp(value, expected, width))
-            e = MISMATCH;
-        else if (!dry) {
-            if (!WriteProcessMemory(process, address, replacement, width, &n) || n != width)
+        e = check_field(process, state, loc, expected);
+        if (!e && !dry) {
+            // One attempt only. A short transfer or failed verification may leave changed bytes.
+            receipt->attempted = true;
+            SIZE_T written = 0;
+            BOOL ok = WriteProcessMemory(process, (void *)(uintptr_t)loc.address, replacement->data,
+                                         h->width, &written);
+            receipt->reported = written;
+            if (!ok || written != h->width)
                 e = INCOMPLETE;
-            else if (!ReadProcessMemory(process, address, value, width, &n) || n != width ||
-                     memcmp(value, replacement, width))
+            else if (check_field(process, state, loc, replacement))
                 e = VERIFY;
         }
     }
@@ -477,9 +499,6 @@ int yen_game_edit(const char *name, uint64_t pid, const State *state, const byte
 #else
     (void)name;
     (void)pid;
-    (void)state;
-    (void)expected;
-    (void)replacement;
     (void)dry;
     return UNSUPPORTED;
 #endif

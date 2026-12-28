@@ -3,8 +3,6 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
-#endif
-#ifdef _WIN32
 static volatile uint32_t *counters(void) {
     volatile uint32_t *p = VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (p) {
@@ -22,12 +20,22 @@ static int precision(void) {
         return 1;
     printf("%" PRIu32 " 0x%" PRIxPTR "\n", (uint32_t)GetCurrentProcessId(), (uintptr_t)p);
     fflush(stdout);
-    int moved = 0;
+    int moved = 0, released = 0;
     for (int i = 0; i < 36000; i++) {
         Sleep(5);
         if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
             return 0;
         p[1023]++;
+        if (!released) {
+            p[1024] = GetFileAttributesA("shift.fixture") != INVALID_FILE_ATTRIBUTES ? 30 : 29;
+            if (GetFileAttributesA("release.fixture") != INVALID_FILE_ATTRIBUTES) {
+                if (!VirtualFree((void *)(p + 1024), 4096, MEM_DECOMMIT))
+                    return 1;
+                released = 1;
+                puts("released");
+                fflush(stdout);
+            }
+        }
         if (!moved && GetFileAttributesA("replace.fixture") != INVALID_FILE_ATTRIBUTES) {
             volatile uint32_t *next = counters();
             if (!next || !VirtualFree((void *)p, 0, MEM_RELEASE))

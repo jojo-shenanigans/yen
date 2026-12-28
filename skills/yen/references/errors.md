@@ -11,3 +11,7 @@ A wait outcome of timeout means the sampled condition was not met. Cancellation
 or gaps can make the observation inconclusive. After an edit, verified=true
 with observation.error_code means immediate verification succeeded but monitoring
 failed. Report both facts and do not retry the edit.
+
+For mutation="uncertain", report the requested and reported byte counts and
+stop. Never repeat a write or restore automatically. Inspect fresh evidence
+before discussing recovery, even if the byte counts agree.

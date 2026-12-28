@@ -28,7 +28,7 @@ def start(directory, mode="live"):
 with tempfile.TemporaryDirectory() as directory:
     ranges = []
 
-    def check(command, source, code=0, binary=yen, writes=None):
+    def check(command, source, code=0, binary=yen, writes=None, access=None):
         proc = subprocess.run([*launcher, binary, *command.split(), *source, "--json"],
                               cwd=directory, capture_output=True, timeout=30)
         assert proc.returncode == code, (proc.stdout, proc.stderr)
@@ -39,22 +39,24 @@ with tempfile.TemporaryDirectory() as directory:
                     _, address, width = line.split(b":")
                     ranges.append((int(address,16), int(width)))
             assert len(ranges)==writes and all(width==4 for _,width in ranges), proc.stderr
-            assert proc.stderr.count(b"write-access") == writes, proc.stderr
+            assert proc.stderr.count(b"write-access") == (writes if access is None else access), proc.stderr
             assert b"writer-still-open" not in proc.stderr
         data = json.loads(proc.stdout)
         if 'observation' in data.get('result', {}):
             assert len(proc.stdout) <= 512
         if validator:
             validator.validate(data)
+        if data.get("result", {}).get("mutation") == "uncertain":
+            assert code in (14,15) and not data["error"]["retryable"]
         assert data["ok"] == (code == 0)
         print(command, data, flush=True)
         return data.get("result")
 
-    def instrument(command, args, marker=None, code=0, writes=0):
+    def instrument(command, args, marker=None, code=0, writes=0, access=None):
         if marker:
             Path(directory, marker).touch(exist_ok=False)
         try:
-            return check(command, args, code, os.environ["YEN_TEST_READBACK"], writes)
+            return check(command, args, code, os.environ["YEN_TEST_READBACK"], writes, access)
         finally:
             if marker:
                 Path(directory, marker).unlink()
@@ -285,9 +287,70 @@ with tempfile.TemporaryDirectory() as directory:
         probe("refine --unchanged",selected,9)
         check("session checkpoint --session selected --slot 1", [])
         probe("session fork --slot 1 --as bypass",selected,9)
+        address = int(region[5], 16)+4088
+        undo = "restore --expect 987654321"
+        saved = Path(directory, "yen-selected.yen").read_bytes()
+
+        def guarded(command, code=0, marker=None, writes=0):
+            if not os.getenv("YEN_TEST_READBACK"):
+                return check(command, selected, code)
+            result = instrument(command, selected, marker, code, writes,
+                                int("--dry-run" not in command))
+            assert ranges == [(address, 4)]*writes
+            return result
+
+        def shift(active):
+            flag = Path(directory, "shift.fixture")
+            if active:
+                flag.touch()
+            else:
+                flag.unlink()
+            deadline = time.monotonic()+5
+            while field(4096) != (30 if active else 29):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+
+        for flag in ("--offset 0", "--type u64", "--width 8"):
+            probe(change+" "+flag, selected, 2)
+        probe("write --expect 0 --value 90", selected, 6)
+        assert not guarded(change+" --dry-run")["verified"]
+        shift(True)
+        guarded(change, 6)
+        guarded(change+" --dry-run", 6)
+        assert field(4088)==314159265
+        shift(False)
+        tick = field(4092)
+        assert guarded(change,writes=1)["verified"]
+        assert field(4088)==987654321 and field(0)==314159265 and field(4092)>tick
+        guarded(change, 6)
+        assert not guarded(undo+" --dry-run")["verified"]
+        shift(True)
+        guarded(undo, 6)
+        assert field(4088)==987654321
+        shift(False)
+        tick = field(4092)
+        assert guarded(undo,writes=1)["verified"]
+        assert field(4088)==field(0)==314159265 and field(4092)>tick
+        if os.getenv("YEN_TEST_READBACK"):
+            partial = guarded(change, 14, "partial.fixture", 1)
+            assert partial == dict(mutation="uncertain", requested_bytes=4, bytes_reported=2)
+            live = field(4088)
+            assert live == (314159265 & 0xffff0000) | (987654321 & 0xffff)
+            failed = guarded(f"restore --expect {live}", 15, "fail-verify.fixture", 1)
+            assert failed == dict(mutation="uncertain", requested_bytes=4, bytes_reported=4)
+            assert field(4088)==field(0)==314159265
+        assert Path(directory, "yen-selected.yen").read_bytes()==saved
+        Path(directory, "release.fixture").touch()
+        assert child.stdout.readline().strip()=="released"
+        region[-1]="4096"
+        probe(context.replace("selected","expired"), duplicates, 13)
+        guarded(change,13)
+        guarded("restore --expect 314159265",13)
+        assert field(4088)==field(0)==314159265
         Path(directory, "replace.fixture").touch()
         replacement = child.stdout.readline().strip()
         assert replacement and int(replacement, 16) != int(region[5], 16)
+        guarded(change,13)
         probe(context.replace("selected","stale"), duplicates, 13)
         expired = check("refine --unchanged", duplicates)
         assert expired["total_matches"] == 0 and expired["invalidated_candidates"] == 2

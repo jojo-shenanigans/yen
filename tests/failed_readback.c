@@ -5,6 +5,7 @@
 // Only this test executable instruments the real Win32 calls. The harness owns stderr.
 static HANDLE writer;
 static unsigned reads;
+static BOOL attempted;
 
 static BOOL active(const char *name) { return GetFileAttributesA(name) != INVALID_FILE_ATTRIBUTES; }
 
@@ -32,6 +33,11 @@ static BOOL close_fixture(HANDLE handle) {
 static BOOL write_fixture(HANDLE process, LPVOID address, LPCVOID data, SIZE_T size,
                           SIZE_T *count) {
     fprintf(stderr, "write-call:%" PRIxPTR ":%zu\n", (uintptr_t)address, size);
+    attempted = TRUE;
+    if (active("partial.fixture") && size == 4) {
+        WriteProcessMemory(process, address, data, 2, count);
+        return FALSE;
+    }
     return WriteProcessMemory(process, address, data, size, count);
 }
 
@@ -53,7 +59,7 @@ static BOOL overwrite(void) {
 
 static BOOL read_fixture(HANDLE process, LPCVOID address, LPVOID data, SIZE_T size, SIZE_T *count) {
     reads++;
-    if (reads == 2 && active("fail-verify.fixture"))
+    if (attempted && active("fail-verify.fixture"))
         return FALSE;
     if (active("fail-sample.fixture") || (reads == 3 && active("fail-followup.fixture")))
         return FALSE;

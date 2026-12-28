@@ -121,3 +121,15 @@ the single location. A signed little-endian i32 displacement precedes the
 expected four context bytes. Both participate in the checksum immediately
 after the header. Older readers reject this version. Refinement and forking
 cannot discard a guard. Start from the original session for another filter.
+
+For a guarded write or restore, the game backend checks the saved numeric
+width and edit direction, opens the original process instance and checks
+the allocation, context and expected live bytes. A preview stops there using
+read-only access. A real edit requests one transfer of exactly four bytes
+at the candidate itself. Immediate verification checks allocation, context
+and read-back on the same handle. Failure never triggers a retry or rollback.
+
+These are separate operating system calls. The target can change between
+checks, after verification, or reuse the same address and allocation base.
+A concurrent update to the adjacent word is never part of the requested
+transfer. No claim of atomicity or persistence follows from verification.

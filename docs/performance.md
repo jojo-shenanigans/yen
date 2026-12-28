@@ -151,3 +151,6 @@ a stable source-identification interface.
 
 With both relationship commands available, the four cold agent replays used
 929, 855, 855 and 911 tokens (3,550 total, 30.3% below v0.3.1).
+
+With context filtering, the four cold agent replays used 915, 841, 841 and
+897 tokens (3,494 total, 31.4% below v0.3.1).

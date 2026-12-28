@@ -57,7 +57,12 @@ typedef struct {
 } Observation;
 int yen_game_observe(const char *, uint64_t, const State *, const Query *, const byte *,
                      Observation *);
-int yen_game_edit(const char *, uint64_t, const State *, const byte *, const byte *, bool);
+typedef struct {
+    bool attempted;
+    size_t reported;
+} EditReceipt;
+int yen_game_edit(const char *, uint64_t, const State *, const Pattern *, const Pattern *, bool,
+                  bool, EditReceipt *);
 int yen_load(const char *, Source *, size_t);
 int yen_save(const char *, Source *);
 int yen_live(Source *, const Identity *);

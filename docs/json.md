@@ -1,6 +1,6 @@
 # JSON v1
 
-Use --json and capture stdout separately. Check the process exit code and ok. Parse exactly one UTF-8 document using [the response schema](../schemas/response.json). Values are strings to preserve 64-bit precision. Offsets are lowercase 0x strings relative to the supplied span. Named game results use addressing="absolute" with a numeric pid. matches returns saved observations, not fresh reads. Counts and sizes are bounded JSON integers. Use command names without the session prefix for session subcommands. The result on errors may be absent or empty. Ignore it and use error.code, message and retryable. See [exit codes](../skills/yen/references/errors.md). Launcher failure, external termination or a broken pipe can prevent a complete document.
+Use --json and capture stdout separately. Check the process exit code and ok. Parse exactly one UTF-8 document using [the response schema](../schemas/response.json). Values are strings to preserve 64-bit precision. Offsets are lowercase 0x strings relative to the supplied span. Named game results use addressing="absolute" with a numeric pid. matches returns saved observations, not fresh reads. Counts and sizes are bounded JSON integers. Use command names without the session prefix for session subcommands. The result on errors may be absent or empty. Use error.code, message and retryable. Check for an uncertain mutation before recovery. See [exit codes](../skills/yen/references/errors.md). Launcher failure, external termination or a broken pipe can prevent a complete document.
 
 For agent preflight, run `yen doctor --no-path --json` once per trusted launcher,
 executable and environment. It skips the directory lookup and returns `cwd: null`
@@ -140,3 +140,12 @@ Context returns the new session name, original integer type, total_matches
 of one and guarded=true. Session show also reports guarded=true for version 4.
 No match returns VALUE_MISMATCH. Multiple matches return AMBIGUOUS_TARGET.
 No failure replaces the source or an existing destination.
+
+## Uncertain game edits
+
+When a live transfer fails or immediate verification cannot establish the
+result, exit 14 or 15 carries ok=false and retryable=false. The error result
+contains mutation="uncertain", requested_bytes and bytes_reported. The latter
+is the count returned by the OS. Even a full count cannot confirm final state.
+The diagnostic omits addresses and memory contents. A failure before any
+transfer has no mutation receipt. Missing output cannot prove nothing changed.

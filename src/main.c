@@ -102,8 +102,8 @@ static const char *const advice[] = {
     "Check data representation or rebuild the session.",
     "Reduce the input, pattern or candidate range.",
     "Start a new scan for this source.",
-    "Check for partial effects before any retry.",
-    "Recheck the target before retrying.",
+    "Check for partial effects. Do not retry automatically.",
+    "Verification failed. Inspect the target without repeating the edit.",
     "Select a single game instance by PID and refine to one candidate."};
 typedef struct {
     const Command *cmd;
@@ -1166,9 +1166,10 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             return ARGS;
         if (w->old.set.count != 1)
             return AMBIGUOUS;
-        if (restore)
+        if (restore) {
+            replacement.size = q->width;
             memcpy(replacement.data, w->old.set.values, q->width);
-        else {
+        } else {
             if (!yen_parse(q->type, false, get(a, "value"), &replacement))
                 return ARGS;
             if (memcmp(w->old.set.values, expected.data, q->width))
@@ -1177,9 +1178,14 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         char before[YEN_TEXT], after[YEN_TEXT];
         if (!yen_format(q, expected.data, before) || !yen_format(q, replacement.data, after))
             return CORRUPT;
-        int e = yen_game_edit(game, pid, &w->old, expected.data, replacement.data, dry);
-        if (e)
+        EditReceipt receipt;
+        int e = yen_game_edit(game, pid, &w->old, &expected, &replacement, dry, restore, &receipt);
+        if (e) {
+            if (receipt.attempted && !a->quiet)
+                printf("\"mutation\":\"uncertain\",\"requested_bytes\":%zu,\"bytes_reported\":%zu",
+                       q->width, receipt.reported);
             return e;
+        }
         if (!a->quiet)
             printf("\"pid\":%" PRIu64
                    ",\"type\":\"%s\",\"original\":\"%s\",\"value\":\"%s\",\"verified\":%s",

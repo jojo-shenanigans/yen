@@ -26,6 +26,15 @@ else:
     guarded = dict(session="filtered", type="i32", total_matches=1, guarded=True)
     for invalid in (dict(guarded, type="i64"), dict(guarded, total_matches=2), dict(guarded, guarded=False)):
         assert not validator.is_valid(dict(schema_version=1, command="context", ok=True, result=invalid))
+    uncertain = dict(schema_version=1, command="write", ok=False,
+                     result=dict(mutation="uncertain", requested_bytes=4, bytes_reported=2),
+                     error=dict(code="INCOMPLETE", message="Inspect the target.", retryable=False))
+    validator.validate(uncertain)
+    for invalid in (dict(uncertain, command="read"),
+                    dict(uncertain, error=dict(uncertain["error"], retryable=True)),
+                    dict(uncertain, result=dict(uncertain["result"], verified=True)),
+                    dict(uncertain, result=dict(mutation="uncertain"))):
+        assert not validator.is_valid(invalid)
     sample = dict(outcome='unchanged_in_window', expected='75', observed='75',
                   samples=5, gaps=0, elapsed_ms=400)
     watched = dict(pid=1, type='i32', observation=sample)
@@ -522,4 +531,4 @@ with tempfile.TemporaryDirectory() as directory:
         run('matches --session guarded',11)
     run('context --session guarded --as new --relative 8 --value 29',2)
 
-print(calls, 'checks including relationship examples passed')
+print(calls, 'checks including guarded session examples passed')

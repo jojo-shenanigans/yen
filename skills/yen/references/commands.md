@@ -117,3 +117,8 @@ multiple of four within ±64 bytes. Both fields must share the allocation.
 Supply an unused destination and at most 4,096 candidates. Stop on ties or
 stale evidence. A matching neighbor may belong to a copy. Independently verify
 the field and obtain explicit authorization before any edit.
+
+Use the guarded session name for an independently authorized write or restore.
+Preview with --dry-run and the expected live value. Both operations recheck
+the saved condition. The context field is never part of the write. If the
+condition changes, stop and verify the target again from the original search.

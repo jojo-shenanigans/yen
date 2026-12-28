@@ -283,5 +283,24 @@
       ]
     }
   },
-  "else": {"required":["error"]}
+  "else": {"required":["error"]},
+  "allOf":[{
+    "if":{"required":["result"],"properties":{"result":{"anyOf":[
+      {"required":["mutation"]},{"required":["requested_bytes"]},{"required":["bytes_reported"]}
+    ]}}},
+    "then":{"properties":{
+      "ok":{"const":false},
+      "command":{"enum":["write","restore"]},
+      "error":{"properties":{"retryable":{"const":false},"code":{"enum":["INCOMPLETE","VERIFICATION_FAILED"]}}},
+      "result":{
+        "required":["mutation","requested_bytes","bytes_reported"],
+        "additionalProperties":false,
+        "properties":{
+          "mutation":{"const":"uncertain"},
+          "requested_bytes":{"enum":[1,2,4,8]},
+          "bytes_reported":{"type":"integer","minimum":0,"maximum":8}
+        }
+      }
+    }}
+  }]
 }
