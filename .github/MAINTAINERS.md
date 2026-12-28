@@ -37,7 +37,10 @@ summary lists the archive hashes. No packages are uploaded to Actions. If the
 rebuild differs, check the runner image and compiler and distribution license
 files. Investigate before starting another run. Never replace the expected hash.
 
-## Authorizing a prerelease
+## Authorizing a release
+
+Only v0.3.0 uses [reviewed notes](v0.3.0.md) and becomes Latest.
+Other versions default to prereleases with generated notes.
 
 1. Update src/version.h, skill compatibility and CHANGELOG.md through a signed
    PR. Rehearse the merged revision. Confirm that the main ruleset requires CodeQL
