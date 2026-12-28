@@ -1,1 +1,1 @@
-#define YEN_VERSION "0.9.0"
+#define YEN_VERSION "1.0.0"

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0 · Stable agent tooling
+
+- Define the 1.x CLI, JSON v1 and session compatibility contract (JOJ-688).
+- Measure cold and warm decisions, including inconclusive evidence (JOJ-689).
+- Document trust boundaries and test command-like session names (JOJ-690).
+- Check validation permissions and rehearse reproducible packages (JOJ-691).
+
+Use the matching skill. Experimental `discover` remains outside the stable
+contract. See [compatibility and recovery](docs/json.md) before upgrading.
+
 ## 0.9.0 · Development preview
 
 - Reproduce duplicate counters beside a changing field and measure write ranges in the sandbox (JOJ-685).
