@@ -26,6 +26,7 @@
         "compare",
         "list",
         "checkpoint",
+        "fork",
         "show",
         "delete"
       ]
@@ -180,6 +181,10 @@
           "then": {"properties":{"result":{"required":["size","verified"]}}}
         },
         {"if":{"properties":{"command":{"enum":["list"]}}},"then":{"properties":{"result":{"required":["sessions"]}}}},
+        {
+          "if": {"properties":{"command":{"const":"fork"}}},
+          "then": {"properties":{"result":{"required":["session","matches"]}}}
+        },
         {
           "if": {"properties":{"command":{"const":"checkpoint"}}},
           "then": {"properties":{"result":{"required":["session","slot","total_matches"]}}}

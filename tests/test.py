@@ -196,6 +196,19 @@ with tempfile.TemporaryDirectory() as directory:
         run(command+' --session health', 2)
         run(command+' --session health --game Game.exe', 7)
         run(command+' --session health --game Game.exe --offset 256', 2)
+    branch = 'session fork --session health --slot 1 --as bank'
+    run(branch, 2)
+    run(branch+' --input small', 13)
+    run(branch.replace('bank','health')+' --input damaged.bin', 2)
+    run(branch.replace('bank','../bad')+' --input damaged.bin', 2)
+    branch += ' --input damaged.bin --unchanged'
+    bank = run(branch)
+    assert bank['session'] == 'bank' and bank['matches'] == [{'offset':'0x104','value':'100'}]
+    run(branch, 7)
+    assert run('refine --session bank --input healed.bin --changed')['total_matches'] == 0
+    assert run('matches --session health')['matches'] == [{'offset':'0x100','value':'75'}]
+    assert first.read_bytes() == original_checkpoint
+    run('session delete --session bank')
     run('session delete --session health --slot 1')
     assert not first.exists()
     run('session delete --session health')

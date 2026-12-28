@@ -83,6 +83,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert first["total_matches"] - narrowed["total_matches"] - invalidated >= 1
     check("write --expect 176402833 --value 1", transient, 13)
     check("watch", transient, 13)
+    check("session fork --slot 1 --as expired", transient, 13)
+    assert not Path(directory, "yen-expired.yen").exists()
     empty = check("refine --unchanged", transient)
     assert empty["total_matches"] == 0 and empty["invalidated_candidates"] == 1
     assert check("refine --unchanged", game)["invalidated_candidates"] == 0
@@ -148,6 +150,13 @@ with tempfile.TemporaryDirectory() as directory:
     held = check(edit + " --verify-for 400", game)
     assert held["verified"] and held["observation"]["outcome"] == "unchanged_in_window"
     assert check("read --type i32 --offset 256", source)["value"] == "90"
+    fork = check("session fork --slot 2 --as branch --increased", game)
+    assert fork["session"] == "branch" and fork["matches"][0]["value"] == "90"
+    branch = [*target, "--session", "branch"]
+    check("session fork --slot 2 --as branch", game, 7)
+    assert check("restore --expect 90 --dry-run", branch)["value"] == "90"
+    assert check("restore --expect 90 --dry-run", game)["value"] == "75"
+    assert checkpoint.read_bytes() == before
     for predicate in ("--changed", "--increased", "--value 90"):
         match = check(wait + predicate, game)["observation"]
         assert match["outcome"] == "matched" and match["samples"] == 1
@@ -199,6 +208,8 @@ with tempfile.TemporaryDirectory() as directory:
     other, restarted = start(directory)
     check("refine --session live --changed", restarted, 13)
     game = ["--game", "yen-sandbox.exe", "--pid", restarted[3], "--session", "health"]
+    check("session fork --slot 2 --as restarted", game, 13)
+    assert not Path(directory, "yen-restarted.yen").exists()
     check("watch", game, 13)
     check("refine --changed", game, 13)
     check("write --expect 90 --value 75", game, 13)

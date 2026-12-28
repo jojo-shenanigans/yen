@@ -31,7 +31,7 @@ typedef struct {
 #define INPUT " input source pid base length "
 #define TYPE " type endian width "
 #define RANGE " start end align limit skip timeout "
-#define SESSION_COMMANDS " show delete list checkpoint "
+#define SESSION_COMMANDS " show delete list checkpoint fork "
 #define SESSION_OPTS " session dir "
 #define FILTER " op value high tolerance unknown changed unchanged increased decreased "
 static const Command commands[] = {
@@ -55,6 +55,7 @@ static const Command commands[] = {
     {"watch", SESSION_OPTS " game pid duration interval "},
     {"matches", SESSION_OPTS " limit skip slot "},
     {"show", SESSION_OPTS},
+    {"fork", SESSION_OPTS " slot as game " INPUT FILTER " limit skip timeout "},
     {"checkpoint", SESSION_OPTS " slot event "},
     {"delete", SESSION_OPTS " slot "},
     {"list", " dir "}};
@@ -357,7 +358,7 @@ static int filter(const Args *a, Query *q, bool prior) {
             op = yen_ops[i];
         }
     if (!op)
-        op = value ? "eq" : prior ? "changed" : "";
+        op = value ? "eq" : get(a, "as") ? "unknown" : prior ? "changed" : "";
     int index = 0;
     while (index < OP_COUNT && !equal(op, yen_ops[index]))
         index++;
@@ -458,14 +459,14 @@ static int search(const Args *a, Work *w, const char *path, bool refine) {
                              out->count, s->id};
         if (expired(w))
             return TIMEOUT;
-        int e = yen_store(path, &w->next, refine);
+        int e = yen_store(path, &w->next, refine && !get(a, "as"));
         if (e)
             return e;
     }
     if (!a->quiet) {
         page(w, out->count);
         if (path)
-            printf(",\"session\":\"%s\"", get(a, "session"));
+            printf(",\"session\":\"%s\"", get(a, "as") ? get(a, "as") : get(a, "session"));
     }
     return OK;
 }
@@ -601,11 +602,15 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         return e;
     if (expired(w))
         return TIMEOUT;
-    e = yen_store(path, &w->next, refine);
+    if (get(a, "as") && w->old.set.count && w->next.invalidated_candidates == w->old.set.count)
+        return STALE;
+    e = yen_store(path, &w->next, refine && !get(a, "as"));
     if (e || a->quiet)
         return e;
     if (refine)
         printf("\"invalidated_candidates\":%" PRIu64 ",", (uint64_t)w->next.invalidated_candidates);
+    if (get(a, "as"))
+        printf("\"session\":\"%s\",", get(a, "as"));
     return game_page(w, &w->next);
 }
 
@@ -674,8 +679,12 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "list"))
         return yen_list(dir, a->quiet);
-    bool refine = equal(cmd, "refine"), matches = equal(cmd, "matches"), show = equal(cmd, "show"),
-         del = equal(cmd, "delete");
+    const char *branch = get(a, "as");
+    if (equal(cmd, "fork") &&
+        (!branch || !yen_name(branch) || equal(name, branch) || !get(a, "slot")))
+        return ARGS;
+    bool refine = branch || equal(cmd, "refine"), matches = equal(cmd, "matches"),
+         show = equal(cmd, "show"), del = equal(cmd, "delete");
     bool editing = equal(cmd, "write") || equal(cmd, "restore");
     if (editing && ((get(a, "interval") && !get(a, "verify-for")) ||
                     (get(a, "verify-for") && !get(a, "game"))))
@@ -734,6 +743,8 @@ static int run(const Args *a, Work *w) {
                 printf("\"deleted\":true");
             return OK;
         }
+        if (branch)
+            snprintf(path, sizeof path, "%s/yen-%s.yen", dir, branch);
         q->type = yen_types + h->type;
         q->width = h->width;
         q->big = h->big != 0;
