@@ -1,0 +1,646 @@
+#include "storage.h"
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#define PLATFORM "windows"
+#define LIVE "true"
+#elif defined(__APPLE__)
+#define PLATFORM "macos"
+#define LIVE "false"
+#else
+#define PLATFORM "linux"
+#define LIVE "false"
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define ARCH "arm64"
+#else
+#define ARCH "x86_64"
+#endif
+enum { PAGE_MAX = 1000 };
+typedef struct {
+    const char *name, *options;
+} Command;
+#define INPUT " input source pid base length "
+#define TYPE " type endian width "
+#define RANGE " start end align limit skip timeout "
+#define SESSION_OPTS " session dir "
+#define FILTER " op value high tolerance unknown changed unchanged increased decreased "
+static const Command commands[] = {
+    {"help", " "},
+    {"version", " "},
+    {"doctor", " dir "},
+    {"capabilities", " "},
+    {"inspect", INPUT},
+    {"read", INPUT TYPE " offset "},
+    {"write", " input output expect value offset dry-run " TYPE},
+    {"restore", " input original output offset expect dry-run " TYPE},
+    {"snapshot", INPUT " output "},
+    {"scan", INPUT TYPE RANGE FILTER SESSION_OPTS},
+    {"aob", INPUT RANGE " pattern max-pattern "},
+    {"compare", INPUT TYPE RANGE FILTER " previous "},
+    {"refine", INPUT FILTER SESSION_OPTS " limit skip timeout "},
+    {"matches", SESSION_OPTS " limit skip "},
+    {"show", SESSION_OPTS},
+    {"delete", SESSION_OPTS},
+    {"list", " dir "}};
+static const char *const errors[] = {"OK",
+                                     "IO_ERROR",
+                                     "INVALID_ARGUMENT",
+                                     "SOURCE_UNAVAILABLE",
+                                     "PERMISSION_DENIED",
+                                     "INVALID_OFFSET",
+                                     "VALUE_MISMATCH",
+                                     "INVALID_SESSION",
+                                     "TIMEOUT",
+                                     "UNSUPPORTED",
+                                     "INTERNAL",
+                                     "CORRUPT_DATA",
+                                     "RESOURCE_LIMIT",
+                                     "STALE_SOURCE",
+                                     "INCOMPLETE",
+                                     "VERIFICATION_FAILED"};
+static const char *const advice[] = {"",
+                                     "Check paths and use a new destination.",
+                                     "Check command help, arguments and ranges.",
+                                     "Check the file or running instance.",
+                                     "Check access without elevating privileges.",
+                                     "Choose a range inside the source.",
+                                     "Re-read the value and confirm the expected bytes.",
+                                     "Check the session name or start a new scan.",
+                                     "Retry with a smaller range or longer timeout.",
+                                     "Check source capabilities and readable region.",
+                                     "Report this failure.",
+                                     "Check data representation or rebuild the session.",
+                                     "Reduce the input, pattern or candidate range.",
+                                     "Start a new scan for this source.",
+                                     "Discard partial output and retry.",
+                                     "Discard the unverified output."};
+typedef struct {
+    const Command *cmd;
+    const char *key[40], *val[40];
+    int count;
+    bool json, quiet, help;
+} Args;
+static bool equal(const char *a, const char *b) { return a && b && !strcmp(a, b); }
+static const char *get(const Args *a, const char *key) {
+    for (int i = 0; i < a->count; i++)
+        if (equal(a->key[i], key))
+            return a->val[i];
+    return NULL;
+}
+static bool includes(const char *list, const char *s) {
+    char word[64];
+    if (!*s || strlen(s) > 50 || strchr(s, ' '))
+        return false;
+    snprintf(word, sizeof word, " %s ", s);
+    return strstr(list, word) != NULL;
+}
+static int parse(Args *a, int argc, char **argv) {
+    int i = 1;
+    bool session = false;
+    for (int j = 1; j < argc; j++)
+        if (equal(argv[j], "--json"))
+            a->json = true;
+    while (i < argc && equal(argv[i], "--json"))
+        i++;
+    if (i < argc && equal(argv[i], "session")) {
+        session = true;
+        i++;
+    }
+    const char *name = i < argc ? argv[i++] : "help";
+    if (equal(name, "--help"))
+        name = "help";
+    if (equal(name, "--version"))
+        name = "version";
+    if (session != includes(" show delete list ", name))
+        return ARGS;
+    for (size_t j = 0; j < sizeof commands / sizeof *commands; j++)
+        if (equal(name, commands[j].name))
+            a->cmd = commands + j;
+    if (!a->cmd)
+        return ARGS;
+    for (; i < argc; i++) {
+        const char *k = argv[i];
+        if (strncmp(k, "--", 2))
+            return ARGS;
+        k += 2;
+        if (equal(k, "json") || equal(k, "no-color"))
+            continue;
+        if (equal(k, "help")) {
+            a->help = true;
+            continue;
+        }
+        if (equal(k, "quiet")) {
+            a->quiet = true;
+            continue;
+        }
+        if (!includes(a->cmd->options, k) || get(a, k) || a->count >= 40)
+            return ARGS;
+        const char *v = "1";
+        if (!includes(" dry-run unknown changed unchanged increased decreased ", k)) {
+            if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2))
+                return ARGS;
+            v = argv[i];
+        }
+        a->key[a->count] = k;
+        a->val[a->count++] = v;
+    }
+    return a->quiet && a->json ? ARGS : OK;
+}
+static bool number(const Args *a, const char *key, uint64_t fallback, uint64_t max, size_t *out) {
+    const char *s = get(a, key);
+
+    uint64_t n = fallback;
+    if (s && !yen_number(s, &n))
+        return false;
+    *out = n;
+    return n <= max;
+}
+static void capabilities(const Args *a, const char *dir) {
+    printf("\"version\":\"0.1.0\",\"platform\":\"" PLATFORM "\",\"arch\":\"" ARCH
+           "\",\"formats\":[\"json\",\"text\"],\"sources\":[{\"kind\":\"dump\",\"available\":true,"
+           "\"writable\":false,\"copy_edit\":true},{\"kind\":\"runtime\",\"available\":" LIVE
+           ",\"writable\":false,\"restriction\":\"Windows private readable data region "
+           "only\"}],\"limits\":{\"input\":%d,\"runtime\":%d,\"session_values\":%d,\"limit\":%d,"
+           "\"pattern\":%d},\"aob\":[\"DE\",\"??\",\"D?\",\"?E\"],\"session_versions\":[1],"
+           "\"commands\":[",
+           YEN_MAX, MAX_LIVE, MAX_STATE, PAGE_MAX, YEN_PATTERN);
+    for (size_t i = 0; i < sizeof commands / sizeof *commands; i++)
+        printf("%s\"%s%s\"", i ? "," : "",
+               includes(" show delete list ", commands[i].name) ? "session " : "",
+               commands[i].name);
+    printf("],\"types\":[");
+    for (int i = 0; i < 12; i++)
+        printf("%s\"%s\"", i ? "," : "", yen_types[i].name);
+    printf("],\"operators\":[");
+    for (int i = 0; i < OP_COUNT; i++)
+        printf("%s\"%s\"", i ? "," : "", yen_ops[i]);
+    printf("]");
+    if (equal(a->cmd->name, "doctor"))
+        yen_doctor(dir);
+}
+typedef struct {
+    size_t offset;
+    char text[YEN_TEXT];
+} Row;
+typedef struct {
+    Source src, previous;
+    State old, next;
+    Query q;
+    Row *rows;
+    size_t skip, limit, seen, used;
+    size_t timeout;
+    double start;
+} Work;
+static double now(void) {
+    struct timespec t = {0};
+    timespec_get(&t, TIME_UTC);
+    return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6;
+}
+static bool collect(void *ctx, size_t i, const byte *p) {
+    Work *w = ctx;
+    if (w->seen++ >= w->skip && w->used < w->limit) {
+        Row *r = w->rows + w->used++;
+        r->offset = i;
+        if (!yen_format(&w->q, p, r->text))
+            return false;
+    }
+    return true;
+}
+static void page(const Work *w, size_t total) {
+    printf("\"type\":\"%s\",\"total_matches\":%zu,\"returned_matches\":%zu,\"complete\":true,"
+           "\"truncated\":%s,\"matches\":[",
+           w->q.type->name, total, w->used, total > w->used ? "true" : "false");
+    for (size_t i = 0; i < w->used; i++)
+        printf("%s{\"offset\":\"0x%zx\",\"value\":\"%s\"}", i ? "," : "", w->rows[i].offset,
+               w->rows[i].text);
+    printf("]");
+}
+static int acquire(const Args *a, Source *s) {
+    const char *source = get(a, "source");
+    if (equal(source, "runtime")) {
+        if (get(a, "input") || !yen_number(get(a, "pid"), &s->id.pid) ||
+            !yen_number(get(a, "base"), &s->id.base) ||
+            !yen_number(get(a, "length"), &s->id.length))
+            return ARGS;
+        return yen_live(s);
+    }
+    if ((source && !equal(source, "dump")) || get(a, "pid") || get(a, "base") || get(a, "length") ||
+        !get(a, "input"))
+        return ARGS;
+    return yen_load(get(a, "input"), s);
+}
+static int type_options(const Args *a, Query *q) {
+    for (int i = 0; i < 12; i++)
+        if (equal(get(a, "type"), yen_types[i].name))
+            q->type = yen_types + i;
+    if (!q->type)
+        return ARGS;
+    q->big = equal(get(a, "endian"), "big");
+    if (get(a, "endian") && !q->big && !equal(get(a, "endian"), "little"))
+        return ARGS;
+    q->width = q->type->size;
+    if (q->width)
+        return get(a, "width") ? ARGS : OK;
+    if (get(a, "endian") || !number(a, "width", 0, YEN_PATTERN, &q->width))
+        return ARGS;
+    return OK;
+}
+static int edit(const Args *a, Work *w) {
+    Query *q = &w->q;
+    Source *s = &w->src;
+    uint64_t offset;
+    bool read = equal(a->cmd->name, "read"), restore = equal(a->cmd->name, "restore");
+    Pattern expected, replacement;
+    if (!yen_number(get(a, "offset"), &offset))
+        return ARGS;
+    if (!read) {
+        if (!get(a, "output") || !yen_parse(q->type, q->big, get(a, "expect"), &expected))
+            return ARGS;
+        if (!q->width)
+            q->width = expected.size;
+        if (q->width != expected.size)
+            return ARGS;
+    }
+    if (!q->width)
+        return ARGS;
+    if (offset > s->size || q->width > s->size - offset)
+        return OFFSET;
+    byte *p = s->data + offset;
+    char before[YEN_TEXT], after[YEN_TEXT];
+    if (!yen_format(q, p, before))
+        return CORRUPT;
+    if (!read) {
+        if (memcmp(p, expected.data, q->width))
+            return MISMATCH;
+        if (restore) {
+            if (!get(a, "original"))
+                return ARGS;
+            int e = yen_load(get(a, "original"), &w->previous);
+            if (e)
+                return e;
+            const byte *orig = w->previous.data;
+            if (w->previous.size != s->size || memcmp(orig, s->data, offset) ||
+                memcmp(orig + offset + q->width, p + q->width, s->size - offset - q->width))
+                return STALE;
+            memcpy(p, orig + offset, q->width);
+        } else {
+            if (!yen_parse(q->type, q->big, get(a, "value"), &replacement) ||
+                replacement.size != q->width)
+                return ARGS;
+            memcpy(p, replacement.data, q->width);
+        }
+        if (!yen_format(q, p, after))
+            return CORRUPT;
+        if (!get(a, "dry-run")) {
+            int e = yen_save(get(a, "output"), s);
+            if (e)
+                return e;
+        }
+    }
+    if (!a->quiet) {
+        printf("\"offset\":\"0x%zx\",\"type\":\"%s\",\"value\":\"%s\"", (size_t)offset,
+               q->type->name, read ? before : after);
+        if (!read)
+            printf(",\"original\":\"%s\",\"verified\":%s", before,
+                   get(a, "dry-run") ? "false" : "true");
+    }
+    return OK;
+}
+static int filter(const Args *a, Query *q, bool prior) {
+    const char *op = get(a, "op"), *value = get(a, "value"), *high = get(a, "high");
+    for (int i = 0; i < OP_COUNT; i++)
+        if (i != EQ && get(a, yen_ops[i])) {
+            if (op)
+                return ARGS;
+            op = yen_ops[i];
+        }
+    if (!op)
+        op = value ? "eq" : prior ? "changed" : "";
+    int index = 0;
+    while (index < OP_COUNT && !equal(op, yen_ops[index]))
+        index++;
+    if (index == OP_COUNT || (!prior && index >= CHANGED))
+        return ARGS;
+    q->op = (enum op)index;
+    if ((value != NULL) != ((index >= EQ && index <= BETWEEN) || index >= PLUS) ||
+        (high != NULL) != (index == BETWEEN))
+        return ARGS;
+    if (value) {
+        if (!yen_parse(q->type, q->big, value, &q->low))
+            return ARGS;
+        if (!q->width)
+            q->width = q->low.size;
+        if (q->width != q->low.size)
+            return ARGS;
+    }
+    if (!q->width)
+        return ARGS;
+    if (high && (!yen_parse(q->type, q->big, high, &q->high) || q->width != q->high.size ||
+                 !yen_compare(q, q->low.data, NULL)))
+        return ARGS;
+    if (index >= PLUS && (*value == '-' || q->type->kind == RAW || q->type->kind == YEN_BOOLEAN))
+        return ARGS;
+    const char *tol = get(a, "tolerance");
+    if (tol) {
+        char *end;
+        errno = 0;
+        q->tolerance = strtod(tol, &end);
+        if (q->type->kind != YEN_FLOAT || errno || *end || !isfinite(q->tolerance) ||
+            q->tolerance < 0)
+            return ARGS;
+    }
+    return OK;
+}
+static bool expired(void *ctx) {
+    Work *w = ctx;
+    return w->timeout && now() - w->start >= (double)w->timeout;
+}
+static int search(const Args *a, Work *w, const char *path, bool refine) {
+    Query *q = &w->q;
+    Source *s = &w->src;
+    bool compare = equal(a->cmd->name, "compare");
+    if (!refine) {
+        if (!number(a, "start", 0, s->size, &q->start) ||
+            !number(a, "end", s->size, s->size, &q->end) || q->start > q->end)
+            return OFFSET;
+        if (!number(a, "align", 1, YEN_MAX, &q->step) || !q->step)
+            return ARGS;
+    }
+    if (equal(a->cmd->name, "aob")) {
+        size_t max;
+        if (!number(a, "max-pattern", YEN_PATTERN, YEN_PATTERN, &max) || !get(a, "pattern") ||
+            !yen_pattern(get(a, "pattern"), true, &q->low) || q->low.size > max)
+            return ARGS;
+        q->aob = true;
+        q->type = yen_types + 11;
+        q->width = q->low.size;
+    } else {
+        int e = filter(a, q, refine || compare);
+        if (e)
+            return e;
+    }
+    if (compare) {
+        if (!get(a, "previous") || q->op < CHANGED)
+            return ARGS;
+        int e = yen_load(get(a, "previous"), &w->previous);
+        if (e)
+            return e;
+        if (w->previous.size != s->size)
+            return STALE;
+        q->previous = w->previous.data;
+    }
+    if (!number(a, "timeout", 0, 86400000, &w->timeout))
+        return ARGS;
+    if (w->timeout)
+        q->cancel = expired;
+    Buffer buffer = {s->data, s->size};
+    Candidates *out = &w->next.set, *old = refine ? &w->old.set : NULL;
+    if (!yen_scan(q, buffer, old, out, collect, w) || expired(w))
+        return TIMEOUT;
+    if (path) {
+        if (out->count > MAX_STATE / q->width)
+            return LIMIT;
+        out->bits = calloc((s->size + 7) / 8 + 1, 1);
+        out->values = malloc(out->count * q->width + 1);
+        if (!out->bits || !out->values)
+            return LIMIT;
+        if (!yen_scan(q, buffer, old, out, NULL, w) || expired(w))
+            return TIMEOUT;
+        uint64_t stamp = (uint64_t)time(NULL);
+        w->next.h = (Header){1,          refine ? w->old.h.created : stamp,
+                             stamp,      yen_hash(s->data, s->size),
+                             s->size,    (uint64_t)(q->type - yen_types),
+                             q->width,   q->start,
+                             q->end,     q->step,
+                             q->big,     q->op,
+                             out->count, s->id};
+        if (expired(w))
+            return TIMEOUT;
+        int e = yen_store(path, &w->next, refine);
+        if (e)
+            return e;
+    }
+    if (!a->quiet) {
+        page(w, out->count);
+        if (path)
+            printf(",\"session\":\"%s\"", get(a, "session"));
+    }
+    return OK;
+}
+static int run(const Args *a, Work *w) {
+    const char *cmd = a->cmd->name, *dir = get(a, "dir"), *name = get(a, "session");
+    if (!dir)
+        dir = ".";
+#ifdef _WIN32
+    for (int i = 0; i < a->count; i++) {
+        if (!includes(" input previous original output dir ", a->key[i]))
+            continue;
+        const char *path = a->val[i];
+        if (strspn(path, "/\\") >= 2 || strchr(path + (path[1] == ':' ? 2 : 0), ':'))
+            return ARGS;
+    }
+#endif
+    if (strlen(dir) > 980 ||
+        strspn(dir, " -_./\\:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") !=
+            strlen(dir))
+        return ARGS;
+    if (a->help || equal(cmd, "help")) {
+        if (!a->json) {
+            if (a->quiet)
+                return OK;
+            if (equal(cmd, "help")) {
+                puts("yen 0.1.0 | use yen COMMAND --help for options");
+                for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
+                    printf("  %s%s\n",
+                           includes(" list show delete ", commands[i].name) ? "session " : "",
+                           commands[i].name);
+            } else {
+                printf("yen %s%s [--json | --quiet]\nOptions:",
+                       includes(" list show delete ", cmd) ? "session " : "", cmd);
+                const char *option = a->cmd->options;
+                while (*option) {
+                    option += strspn(option, " ");
+                    size_t n = strcspn(option, " ");
+                    if (n)
+                        printf(" --%.*s", (int)n, option);
+                    option += n;
+                }
+            }
+            return OK;
+        }
+        if (!a->quiet) {
+            printf("\"usage\":\"yen %s%s [--json | --quiet] %s\"",
+                   includes(" list show delete ", cmd) ? "session " : "", cmd, a->cmd->options);
+            if (equal(cmd, "help")) {
+                printf(",");
+                capabilities(a, dir);
+            }
+        }
+        return OK;
+    }
+    if (equal(cmd, "version")) {
+        if (!a->quiet && !a->json)
+            printf("yen 0.1.0");
+        else if (!a->quiet)
+            printf("\"version\":\"0.1.0\"");
+        return OK;
+    }
+    if (includes(" doctor capabilities ", cmd)) {
+        if (!a->quiet)
+            capabilities(a, dir);
+        return OK;
+    }
+    if (equal(cmd, "list"))
+        return yen_list(dir, a->quiet);
+    bool refine = equal(cmd, "refine"), matches = equal(cmd, "matches"), show = equal(cmd, "show"),
+         del = equal(cmd, "delete");
+    bool existing = refine || matches || show || del;
+    if ((existing && !name) || (name && !yen_name(name)) || (get(a, "dir") && !name))
+        return ARGS;
+    char path[1050];
+    if (name)
+        snprintf(path, sizeof path, "%s/yen-%s.yen", dir, name);
+    if (!number(a, "skip", 0, YEN_MAX, &w->skip) || !number(a, "limit", 20, PAGE_MAX, &w->limit))
+        return ARGS;
+    w->rows = calloc(w->limit + 1, sizeof(Row));
+    if (!w->rows)
+        return LIMIT;
+    Query *q = &w->q;
+    Header *h = &w->old.h;
+    if (existing) {
+        int e = yen_fetch(path, &w->old);
+        if (e)
+            return e;
+        if (del) {
+            if ((e = yen_delete(path)))
+                return e;
+            if (!a->quiet)
+                printf("\"deleted\":true");
+            return OK;
+        }
+        q->type = yen_types + h->type;
+        q->width = h->width;
+        q->big = h->big != 0;
+        q->start = h->start;
+        q->end = h->end;
+        q->step = h->step;
+        if (show) {
+            if (!a->quiet)
+                printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":%zu,\"source\":\"%s\","
+                       "\"fingerprint\":\"%016" PRIx64 "\",\"created\":%" PRIu64
+                       ",\"updated\":%" PRIu64
+                       ",\"op\":\"%s\",\"align\":%zu,\"start\":%zu,\"end\":%zu",
+                       name, q->type->name, w->old.set.count, h->id.pid ? "runtime" : "dump",
+                       h->hash, h->created, h->updated, yen_ops[h->op], q->step, q->start, q->end);
+            return OK;
+        }
+        if (matches) {
+            for (size_t i = q->start; i < q->end && w->used < w->limit; i += q->step)
+                if (yen_selected(&w->old.set, i) &&
+                    !collect(w, i, w->old.set.values + w->seen * q->width))
+                    return CORRUPT;
+            if (!a->quiet)
+                page(w, w->old.set.count);
+            return OK;
+        }
+    }
+    Source *s = &w->src;
+    int e = acquire(a, s);
+    if (e)
+        return e;
+    if (refine && (h->size != s->size || memcmp(&h->id, &s->id, sizeof s->id)))
+        return STALE;
+    if (equal(cmd, "inspect")) {
+        if (!a->quiet)
+            printf("\"kind\":\"%s\",\"size\":%zu,\"fingerprint\":\"%016" PRIx64
+                   "\",\"readable\":true,\"writable\":false,\"snapshot\":true,\"birth\":\"%" PRIu64
+                   "\"",
+                   s->id.pid ? "runtime" : "dump", s->size, yen_hash(s->data, s->size),
+                   s->id.birth);
+        return OK;
+    }
+    if (equal(cmd, "snapshot")) {
+        if (!get(a, "output"))
+            return ARGS;
+        if ((e = yen_save(get(a, "output"), s)))
+            return e;
+        if (!a->quiet)
+            printf("\"verified\":true,\"size\":%zu", s->size);
+        return OK;
+    }
+    if (!refine && !equal(cmd, "aob") && (e = type_options(a, q)))
+        return e;
+    if (includes(" read write restore ", cmd))
+        return edit(a, w);
+    return search(a, w, name ? path : NULL, refine);
+}
+static int execute(int argc, char **argv) {
+    Args a = {0};
+    Work w = {0};
+    w.start = now();
+    int e = parse(&a, argc, argv);
+    const char *cmd = a.cmd ? a.cmd->name : "invalid";
+    if (a.json)
+        printf("{\"schema_version\":1,\"command\":\"%s\",", cmd);
+    if (!e) {
+        if (a.json)
+            printf("\"result\":{");
+        e = run(&a, &w);
+
+        if (a.json)
+            printf("},");
+    }
+    if (a.json) {
+        printf("\"ok\":%s", e ? "false" : "true");
+        if (e)
+            printf(",\"error\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":%s}", errors[e],
+                   advice[e], e == TIMEOUT || e == UNAVAILABLE ? "true" : "false");
+        puts("}");
+    } else if (e)
+        fprintf(stderr, "%s: %s\n", errors[e], advice[e]);
+    else if (!a.quiet)
+        putchar('\n');
+    free(w.rows);
+    free(w.src.data);
+    free(w.previous.data);
+    free(w.old.set.bits);
+    free(w.old.set.values);
+    free(w.next.set.bits);
+    free(w.next.set.values);
+    return fflush(stdout) || ferror(stdout) ? INCOMPLETE : e;
+}
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!wide)
+        return INTERNAL;
+    argv = calloc((size_t)argc + 1, sizeof *argv);
+    if (!argv) {
+        LocalFree(wide);
+        return LIMIT;
+    }
+    int i = 0;
+    for (; i < argc; i++) {
+        int n =
+            WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, NULL, 0, NULL, NULL);
+        if (!n || !(argv[i] = malloc((size_t)n)))
+            break;
+        WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, argv[i], n, NULL, NULL);
+    }
+    int code = i == argc ? execute(argc, argv) : ARGS;
+    while (i)
+        free(argv[--i]);
+    free(argv);
+    LocalFree(wide);
+    return code;
+#else
+    return execute(argc, argv);
+#endif
+}

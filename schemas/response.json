@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version","command","ok"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "command": {"enum":["invalid","version","help","doctor","capabilities","inspect","scan","matches","refine","read","write","aob","restore","snapshot","compare","list","show","delete"]},
+    "ok": {"type":"boolean"},
+    "result": {
+      "type": "object",
+      "properties": {
+        "value":{"type":"string"},
+        "offset":{"$ref":"#/$defs/offset"},
+        "total_matches":{"type":"integer","minimum":0},
+        "returned_matches":{"type":"integer","minimum":0,"maximum":1000},
+        "truncated":{"type":"boolean"},
+        "complete":{"const":true},
+        "verified":{"type":"boolean"},
+        "matches":{"type":"array","maxItems":1000,"items":{
+          "type":"object","required":["offset","value"],"additionalProperties":false,
+          "properties":{"offset":{"$ref":"#/$defs/offset"},"value":{"type":"string"}}
+        }}
+      },
+      "dependentRequired":{"matches":["type","total_matches","returned_matches","truncated","complete"]}
+    },
+    "error":{"type":"object","required":["code","message","retryable"],"additionalProperties":false,
+      "properties":{"code":{"type":"string","pattern":"^[A-Z_]+$"},"message":{"type":"string","minLength":1},"retryable":{"type":"boolean"}}}
+  },
+  "$defs":{"offset":{"type":"string","pattern":"^0x[0-9a-f]+$"}},
+  "if":{"properties":{"ok":{"const":true}}},
+  "then":{"required":["result"],"not":{"required":["error"]}},
+  "else":{"required":["error"]}
+}

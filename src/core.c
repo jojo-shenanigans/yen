@@ -1,0 +1,238 @@
+#include "core.h"
+#include <ctype.h>
+#include <errno.h>
+#include <float.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+_Static_assert(sizeof(float) == 4 && sizeof(double) == 8 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 &&
+                   DBL_MANT_DIG == 53,
+               "IEEE floats required");
+const Type yen_types[12] = {{"i8", SIGNED, 1},     {"u8", UNSIGNED, 1},      {"i16", SIGNED, 2},
+                            {"u16", UNSIGNED, 2},  {"i32", SIGNED, 4},       {"u32", UNSIGNED, 4},
+                            {"i64", SIGNED, 8},    {"u64", UNSIGNED, 8},     {"f32", YEN_FLOAT, 4},
+                            {"f64", YEN_FLOAT, 8}, {"bool", YEN_BOOLEAN, 1}, {"bytes", RAW, 0}};
+const char *const yen_ops[OP_COUNT] = {
+    "unknown", "eq",      "ne",        "gt",        "ge",        "lt",           "le",
+    "between", "changed", "unchanged", "increased", "decreased", "increased-by", "decreased-by"};
+bool yen_number(const char *s, uint64_t *n) {
+    if (!s || !isdigit((unsigned char)*s))
+        return false;
+    char *end;
+    errno = 0;
+    *n = strtoull(s, &end, s[0] == '0' && (s[1] == 'x' || s[1] == 'X') ? 16 : 10);
+    return !errno && !*end;
+}
+bool yen_pattern(const char *s, bool wild, Pattern *p) {
+    p->size = 0;
+    bool exact = false;
+    while (*s) {
+        if (p->size == YEN_PATTERN)
+            return false;
+        unsigned value = 0, mask = 0;
+        for (int i = 0; i < 2; i++) {
+            int c = toupper((unsigned char)*s++);
+            value <<= 4;
+            mask <<= 4;
+            if (wild && c == '?')
+                continue;
+            if (!isxdigit(c))
+                return false;
+            value |= (unsigned)(c <= '9' ? c - '0' : c - 'A' + 10);
+            mask |= 15;
+            exact = true;
+        }
+        p->data[p->size] = (byte)value;
+        p->mask[p->size++] = (byte)mask;
+        if (*s && (*s++ != ' ' || !*s))
+            return false;
+    }
+    return exact;
+}
+bool yen_match(const Pattern *p, const byte *b, size_t n) {
+    if (p->size > n || !p->size)
+        return false;
+    for (size_t i = 0; i < p->size; i++)
+        if ((b[i] & p->mask[i]) != p->data[i])
+            return false;
+    return true;
+}
+static uint64_t decode(const Query *q, const byte *b) {
+    uint64_t v = 0;
+    for (size_t i = 0; i < q->width; i++)
+        v = (v << 8) | b[q->big ? i : q->width - i - 1];
+    return v;
+}
+static double real_value(const Query *q, const byte *b) {
+    uint64_t v = decode(q, b);
+    if (q->width == 4) {
+        uint32_t bits = (uint32_t)v;
+        float f;
+        memcpy(&f, &bits, 4);
+        return f;
+    }
+    double d;
+    memcpy(&d, &v, 8);
+    return d;
+}
+bool yen_parse(const Type *t, bool big, const char *s, Pattern *p) {
+    if (!s || !*s || isspace((unsigned char)*s))
+        return false;
+    if (t->kind == RAW)
+        return yen_pattern(s, false, p);
+    uint64_t v = 0;
+    if (t->kind == YEN_FLOAT) {
+        char *end;
+        errno = 0;
+        if (t->size == 4) {
+            float f = strtof(s, &end);
+            if (!isfinite(f) || (errno && f == 0))
+                return false;
+            uint32_t bits;
+            memcpy(&bits, &f, 4);
+            v = bits;
+        } else {
+            double d = strtod(s, &end);
+            if (!isfinite(d) || (errno && d == 0))
+                return false;
+            memcpy(&v, &d, 8);
+        }
+        if (*end)
+            return false;
+    } else if (t->kind == YEN_BOOLEAN && (!strcmp(s, "true") || !strcmp(s, "false")))
+        v = (uint64_t)(*s == 't');
+    else {
+        bool negative = *s == '-' && t->kind == SIGNED;
+        if (!yen_number(s + negative, &v))
+            return false;
+        uint64_t max = UINT64_MAX >> (64 - 8 * t->size);
+        if (t->kind == SIGNED)
+            max = (max >> 1) + (uint64_t)negative;
+        if (t->kind == YEN_BOOLEAN)
+            max = 1;
+        if (v > max)
+            return false;
+        if (negative)
+            v = 0 - v;
+    }
+    p->size = t->size;
+    for (size_t i = 0; i < t->size; i++) {
+        p->data[big ? t->size - 1 - i : i] = (byte)v;
+        v >>= 8;
+    }
+    return true;
+}
+bool yen_format(const Query *q, const byte *b, char out[YEN_TEXT]) {
+    enum kind k = q->type->kind;
+    if (k == RAW) {
+        for (size_t i = 0; i < q->width; i++)
+            snprintf(out + i * 3, 4, "%02X%s", (unsigned)b[i], i + 1 == q->width ? "" : " ");
+        return true;
+    }
+    if (k == YEN_FLOAT) {
+        double d = real_value(q, b);
+        if (!isfinite(d))
+            return false;
+        snprintf(out, YEN_TEXT, "%.*g", q->width == 4 ? 9 : 17, d);
+        return true;
+    }
+    uint64_t v = decode(q, b);
+    if (k == YEN_BOOLEAN && v > 1)
+        return false;
+    if (k == SIGNED && (v >> (q->width * 8 - 1)))
+        snprintf(out, YEN_TEXT, "-%" PRIu64, ((~v) & (UINT64_MAX >> (64 - q->width * 8))) + 1);
+    else
+        snprintf(out, YEN_TEXT, "%" PRIu64, v);
+    return true;
+}
+static uint64_t rank_value(const Query *q, const byte *p) {
+    uint64_t v = decode(q, p);
+    return q->type->kind == SIGNED ? v ^ (UINT64_C(1) << (8 * q->width - 1)) : v;
+}
+static int order(const Query *q, const byte *a, const byte *b) {
+    if (q->type->kind == RAW)
+        return memcmp(a, b, q->width);
+    if (q->type->kind == YEN_FLOAT) {
+        double x = real_value(q, a), y = real_value(q, b);
+        return fabs(x - y) <= q->tolerance ? 0 : x > y ? 1 : -1;
+    }
+    uint64_t x = rank_value(q, a), y = rank_value(q, b);
+    return (x > y) - (x < y);
+}
+static bool valid_value(const Query *q, const byte *p) {
+    return (q->type->kind != YEN_FLOAT || isfinite(real_value(q, p))) &&
+           (q->type->kind != YEN_BOOLEAN || *p <= 1);
+}
+bool yen_compare(const Query *q, const byte *p, const byte *old) {
+    if (!valid_value(q, p) || (q->op >= CHANGED && (!old || !valid_value(q, old))))
+        return false;
+    if (q->op == ANY)
+        return true;
+    int c = order(q, p, q->op >= CHANGED ? old : q->low.data);
+    switch (q->op) {
+    case SAME:
+    case EQ:
+        return !c;
+    case CHANGED:
+    case NE:
+        return c != 0;
+    case UP:
+    case GT:
+        return c > 0;
+    case DOWN:
+    case LT:
+        return c < 0;
+    case GE:
+        return c >= 0;
+    case LE:
+        return c <= 0;
+    case BETWEEN:
+        return c >= 0 && order(q, p, q->high.data) <= 0;
+    case PLUS:
+    case MINUS: {
+        const byte *a = q->op == PLUS ? p : old, *b = q->op == PLUS ? old : p;
+        if (q->type->kind == YEN_FLOAT)
+            return fabs((real_value(q, a) - real_value(q, b)) - real_value(q, q->low.data)) <=
+                   q->tolerance;
+        uint64_t x = rank_value(q, a), y = rank_value(q, b);
+        return x >= y && x - y == decode(q, q->low.data);
+    }
+    default:
+        return false;
+    }
+}
+bool yen_selected(const Candidates *c, size_t i) { return (c->bits[i / 8] & (1u << (i % 8))) != 0; }
+bool yen_scan(const Query *q, Buffer buf, const Candidates *old, Candidates *out, Visitor visit,
+              void *ctx) {
+    if (!q->width || !q->step || q->start > q->end || q->end > buf.size ||
+        (!old && !q->previous && q->op >= CHANGED))
+        return false;
+    size_t prior = 0;
+    size_t iterations = 0;
+    out->count = 0;
+    for (size_t i = q->start; i <= q->end && q->width <= q->end - i;) {
+        const byte *p = buf.data + i;
+        if (q->cancel && !(iterations++ % 4096) && q->cancel(ctx))
+            return false;
+        if (!old || yen_selected(old, i)) {
+            const byte *before = old           ? old->values + prior++ * q->width
+                                 : q->previous ? q->previous + i
+                                               : NULL;
+            if (q->aob ? yen_match(&q->low, p, buf.size - i) : yen_compare(q, p, before)) {
+                if (out->bits)
+                    out->bits[i / 8] |= (byte)(1u << (i % 8));
+                if (out->values)
+                    memcpy(out->values + out->count * q->width, p, q->width);
+                out->count++;
+                if (visit && !visit(ctx, i, p))
+                    return false;
+            }
+        }
+        if (q->step > q->end - i)
+            break;
+        i += q->step;
+    }
+    return true;
+}

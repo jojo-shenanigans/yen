@@ -1,0 +1,13 @@
+# Command reference
+
+Append --json to every invocation. Use COMMAND --help to list options. --quiet suppresses successful output and conflicts with --json. --no-color is accepted. There is no color by default.
+
+- inspect takes --input FILE or the runtime group. snapshot also requires --output NEW.
+- read requires --type T --offset N. write adds --expect OLD --value NEW --output NEWFILE. restore replaces --value with --original FILE. Both support --dry-run.
+- scan takes --type T and --value V (eq by default) or --unknown. Add --session NAME for persistence. --op accepts eq, ne, gt, ge, lt, le, between (add --high V) or unknown.
+- refine needs --session and a new observation. Use an initial filter or changed (default), unchanged, increased, decreased, increased-by or decreased-by. The last two need a nonnegative --value. Use --op NAME or the flags --changed, --unchanged, --increased, --decreased. compare needs --previous FILE and --type, uses relative filters only and never updates a session.
+- aob needs --pattern with space-separated hex pairs. Each ? masks a nibble. Quote the entire pattern. Empty and entirely masked patterns fail. --max-pattern lowers the 256-byte cap. Overlapping hits count.
+- scan, compare and aob take --start inclusive, --end exclusive and --align stride from start (default 1). Search and refine accept --timeout in milliseconds, 0 disables it. Use --limit 0 through 1000 (default 20) and --skip by match count, including with matches.
+- session list, session show, matches and session delete use the working directory or --dir. Except for list, supply --session NAME. Use the same directory for scan and refine.
+
+Use i8/u8, i16/u16, i32/u32 or i64/u64 for signed/unsigned whole numbers. Decimal and 0x hex are supported. For example use i32 for signed counters, f32 or f64 for fractional coordinates, bool for one byte 0/1, bytes for exact pairs. Default little endian. Set --endian big for big endian numbers. Float searches accept absolute --tolerance. Use --width N for bytes when no literal determines length.

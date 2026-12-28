@@ -1,0 +1,3 @@
+# Launcher setup
+
+Select the owner's existing x64 bottle containing the authorized application. Locate the installed CrossOver bundle and set CX_WINE to its Contents/SharedSupport/CrossOver/bin/wine. Set BOTTLE to the exact name and EXE to the absolute host path of yen.exe. Use separate arguments, for example `"$CX_WINE" --bottle "$BOTTLE" "$EXE" doctor --json`. Confirm platform windows, arch x86_64 and cwd. Resolve relative input paths from that directory. Avoid assuming drive mappings. On Wine use the same WINEPREFIX and winepath -w for absolute host data paths. Keep stderr separate from stdout. If the bottle is missing or the launcher fails before JSON, verify its installation, name and architecture. Never silently fall back to a default bottle.

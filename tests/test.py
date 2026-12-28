@@ -1,0 +1,143 @@
+"""Exercise the installed command contract in a fresh, private directory."""
+import json
+import os
+import shlex
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+try:
+    import jsonschema
+except ImportError:
+    if os.getenv('YEN_SCHEMA'):
+        raise
+    validator = None
+else:
+    schema = json.loads((root/'schemas/response.json').read_text())
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema)
+launcher = sys.argv[1:-2]
+exe, sandbox = sys.argv[-2:]
+calls = 0
+
+
+def run(args, status=0):
+    global calls
+    proc = subprocess.run([*launcher, exe, *shlex.split(args), '--json'],
+                          capture_output=True, timeout=45)
+    assert proc.returncode == status, (args, proc.returncode, proc.stdout, proc.stderr)
+    doc = json.loads(proc.stdout)
+    if validator:
+        validator.validate(doc)
+    assert doc['ok'] == (not status), doc
+    calls += 1
+    return doc.get('result')
+
+
+with tempfile.TemporaryDirectory() as directory:
+    os.chdir(directory)
+    subprocess.run([*launcher, sandbox], check=True, timeout=45)
+    assert Path('initial.bin').read_bytes() == Path('reset.bin').read_bytes()
+    assert run('version')['version'] == '0.1.0'
+    caps = run('capabilities')
+    assert run('doctor')['cwd']
+    for command in caps['commands']:
+        assert run(command+' --help')['usage']
+    run('bad', 2)
+    run('read --bad', 2)
+    run('read --input missing', 3)
+    run('read --input initial.bin --type typo --offset 0', 2)
+    run('read --input initial.bin --type i64 --offset 510', 5)
+    run('scan --input initial.bin --type u8 --unknown --value 0', 2)
+    run('scan --input initial.bin --type u8 --unknown --session ../bad', 2)
+    run('scan --input initial.bin --type u8 --unknown --limit 1001', 2)
+    if caps['platform'] != 'windows':
+        run('inspect --source runtime --pid 1 --base 0 --length 8', 9)
+    original = Path('initial.bin').read_bytes()
+    Path('á b.bin').write_bytes(original)
+    assert run('inspect --input "á b.bin"')['size'] == 512
+    run('snapshot --input initial.bin --output clone.bin')
+    assert Path('clone.bin').read_bytes() == original
+    run('snapshot --input initial.bin --output initial.bin', 1)
+    for typ, value in zip(caps['types'], ['-128','255','-32768','65535','-2147483648',
+                          '4294967295','-9223372036854775808','18446744073709551615',
+                          '1.25','-2.5','1','FE AB'], strict=True):
+        params = '--type '+typ+' --offset 0'
+        if typ == 'bytes':
+            params += ' --width 2'
+            expect = '00 00'
+        else:
+            params += ' --endian big'
+            expect = '0'
+        run(f'write --input initial.bin --output {typ}.bin {params} --expect "{expect}" --value "{value}"')
+        assert run(f'read --input {typ}.bin {params}')['value'] == value
+    assert Path('u32.bin').read_bytes()[:4] == b'\xff'*4
+    assert Path('i16.bin').read_bytes()[:2] == b'\x80\0'
+    for typ, bad in [('u8','-1'),('i8','128'),('bool','2'),('i64','-9223372036854775809'),
+                     ('u64','18446744073709551616'),('u32','4z'),('f32','nan'),('f64','inf')]:
+        run(f'scan --input initial.bin --type {typ} --value {bad}', 2)
+    assert run('scan --input initial.bin --type f32 --value 1.26e0 --tolerance 0.02 --align 4')['total_matches'] == 1
+    Path('small').write_bytes(bytes([1,2,3]))
+    for op, count in zip('eq ne gt ge lt le between'.split(), [1,2,1,2,1,2,2], strict=True):
+        cmd = 'scan --input small --type u8 --value 2 --op '+op
+        assert run(cmd+(' --high 3' if op=='between' else ''))['total_matches'] == count
+    assert run('scan --input small --type u8 --value 255')['total_matches'] == 0
+    assert run('scan --input small --type u8 --unknown --skip 1 --limit 1')['matches'][0]['value'] == '2'
+    Path('new').write_bytes(bytes([2,2,2]))
+    for op,count in zip(caps['operators'][8:],[2,1,1,1,1,1], strict=True):
+        cmd = 'compare --input new --previous small --type u8 --op '+op
+        assert run(cmd+(' --value 1' if op.endswith('-by') else ''))['total_matches']==count
+    assert run('aob --input initial.bin --pattern "D? ad ?? ?f"')['matches'][0]['offset']=='0x130'
+    assert run('aob --input new --pattern "02 02"')['total_matches']==2
+    assert run('aob --input new --pattern "02 02 02 02"')['total_matches']==0
+    run('aob --input new --pattern "?? ??"',2)
+    run('aob --input new --pattern "A"',2)
+    run('aob --input new --pattern "01 02" --max-pattern 1',2)
+    scan='scan --input initial.bin --session health --type i32 --value 100'
+    assert run(scan)['total_matches']==2
+    run(scan,7)
+    assert run('session list')['sessions']==['health']
+    assert run('session show --session health')['total_matches']==2
+    run('refine --input small --session health --changed',13)
+    Path('yen-health.yen.tmp').touch()
+    run('refine --input damaged.bin --session health --decreased',1)
+    Path('yen-health.yen.tmp').unlink()
+    assert run('refine --input damaged.bin --session health --decreased')['total_matches']==1
+    assert run('matches --session health')['matches']==[{'offset':'0x100','value':'75'}]
+    run('session delete --session health')
+    run('matches --session health',7)
+    run(scan)
+    session=Path('yen-health.yen')
+    session.write_bytes(session.read_bytes()[:-1])
+    run('matches --session health',11)
+    edit='write --input damaged.bin --output edited.bin --offset 0x100 --type i32 --value 100'
+    run(edit+' --expect 76',6)
+    assert not run(edit+' --expect 75 --dry-run')['verified']
+    assert not Path('edited.bin').exists()
+    assert run(edit+' --expect 75')['verified']
+    assert Path('edited.bin').read_bytes()==original
+    restore='restore --input edited.bin --output restored.bin --offset 256 --type i32 --expect 100 --original '
+    run(restore+'inventory-changed.bin',13)
+    run(restore+'damaged.bin')
+    assert Path('restored.bin').read_bytes()==Path('damaged.bin').read_bytes()
+    assert Path('initial.bin').read_bytes()==original
+    with open('large','wb') as f:
+        f.truncate(16<<20)
+    run('scan --input large --type u8 --unknown --timeout 1',8)
+    assert run('scan --input large --type u8 --unknown --limit 0')['total_matches']==16<<20
+    print(calls,'CLI checks passed, schema validation:', bool(validator))
+
+with tempfile.TemporaryDirectory() as directory:
+    os.chdir(directory)
+    subprocess.run([*launcher, sandbox], check=True, timeout=45)
+    workflow = (root/'skills/yen/references/workflows.md').read_text()
+    for line in workflow.splitlines():
+        if line.startswith('yen '):
+            assert line.endswith(' --json')
+            run(line[4:-7])
+    assert Path('restored.bin').read_bytes() == Path('damaged.bin').read_bytes()
+    assert run('scan --input initial.bin --type u8 --value 255 --end 16')['total_matches']==0
+    print(calls, 'checks including skill examples passed')

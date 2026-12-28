@@ -1,0 +1,31 @@
+# Compatibility and reproduction
+
+| Environment | Status | Evidence |
+|---|---|---|
+| macOS 26.6.2 arm64 | Verified working for files | Apple Clang 21 Release and sanitizer CTest |
+| CrossOver Preview 20260702 on Apple M5 Max | Verified working for tested operations | x86-64 CLI suite plus controlled process tests |
+| macOS native live access | Unsupported | Structured exit 9 |
+| Windows x64 native | Untested locally | Windows CI required |
+| Linux x64 native and Wine | Untested locally | Linux and Wine jobs required |
+| Live writes | Unsupported | No process write rights |
+
+The private Windows package was built from the repository root with Zig 0.14.1 as a C cross-compiler. Use an empty build-win directory. Build the sandbox separately by replacing the three source paths with tests/sandbox.c and the output with build-win/yen-sandbox.exe.
+
+```sh
+zig cc -target x86_64-windows-gnu -std=c17 -O2 -s -Wall -Wextra -Werror src/core.c src/main.c src/storage.c -o build-win/yen.exe
+python3 tests/package.py build-win/yen.exe
+```
+
+## Manual validation
+
+Use a disposable private working directory and an authorized x64 bottle. Set CX_WINE to the wine launcher under the installed CrossOver application's Contents/SharedSupport/CrossOver/bin, and BOTTLE to the exact name. From the source root run:
+
+```sh
+"$CX_WINE" --bottle "$BOTTLE" "$PWD/build-win/yen.exe" doctor --json
+python3 tests/test.py "$CX_WINE" --bottle "$BOTTLE" "$PWD/build-win/yen.exe" "$PWD/build-win/yen-sandbox.exe"
+python3 tests/live.py "$CX_WINE" --bottle "$BOTTLE" "$PWD/build-win/yen.exe" "$PWD/build-win/yen-sandbox.exe"
+```
+
+The [CodeWeavers launcher](https://support.codeweavers.com/en_US/how-do-i-run-an-application-using-the-command-line) selects a bottle. Confirm the translated Windows architecture, mapped cwd and directory access indicators before testing. The indicators are access probes, not write guarantees. The Windows build reads wide arguments, converts UTF-8 paths for file access, writes JSON to stdout and needs no stdin. Quote each path separately. Relative paths resolve from the mapped Windows cwd. Avoid assumptions about Z: or a fixed installation. The tests use a private host temporary directory and relative Windows data paths, including spaces and accented characters. Capture stderr separately for launcher diagnostics. Exit codes 3 and 13 were observed on termination and restart. The sandbox prints its own PID and range, changes a counter and exits automatically. Never substitute an unrelated target.
+
+For [Wine](https://gitlab.winehq.org/wine/wine/-/tree/master/loader) on Linux, set WINEPREFIX to the existing authorized prefix. Replace the launcher and bottle arguments with wine. Use [winepath](https://gitlab.winehq.org/wine/wine/-/tree/master/programs/winepath) for data path conversion. Test this independently of CrossOver. Wine server startup, drive mappings, locale, working directory and translation support can differ. A missing launcher or prefix is an environment failure. Invalid JSON or incorrect target values after startup require investigation.

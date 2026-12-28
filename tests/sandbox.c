@@ -1,0 +1,41 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+int main(int argc, char **argv) {
+    unsigned char data[512] = {0};
+    uint32_t stats[] = {100, 100, 1234, 500, 8, 1, UINT32_MAX, 0x80000000};
+    float position[] = {1.25f, -2.5f, 0.5f};
+    memcpy(data + 256, stats, sizeof stats);
+    memcpy(data + 288, position, sizeof position);
+    memcpy(data + 304, "\xde\xad\xbe\xef", 4);
+#ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1], "live")) {
+        printf("%lu 0x%llx\n", GetCurrentProcessId(), (unsigned long long)(uintptr_t)data);
+        fflush(stdout);
+        for (int i = 0; i < 20; i++) {
+            Sleep(1000);
+            data[256] = 75;
+        }
+        return 0;
+    }
+#endif
+    (void)argv;
+    if (argc != 1)
+        return 2;
+    const char *files[] = {"initial.bin", "damaged.bin", "healed.bin", "inventory-changed.bin",
+                           "reset.bin"};
+    for (int i = 0; i < 5; i++) {
+        data[256] = i == 1 ? 75 : 100;
+        data[272] = i == 3 ? 9 : 8;
+        FILE *f = fopen(files[i], "wbx");
+        if (!f)
+            return 1;
+        size_t n = fwrite(data, 1, sizeof data, f);
+        if (fclose(f) || n != sizeof data)
+            return 1;
+    }
+    return 0;
+}

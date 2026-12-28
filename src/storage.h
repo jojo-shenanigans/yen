@@ -1,0 +1,49 @@
+#ifndef YEN_STORAGE_H
+#define YEN_STORAGE_H
+#include "core.h"
+enum {
+    OK,
+    IO,
+    ARGS,
+    UNAVAILABLE,
+    DENIED,
+    OFFSET,
+    MISMATCH,
+    SESSION,
+    TIMEOUT,
+    UNSUPPORTED,
+    INTERNAL,
+    CORRUPT,
+    LIMIT,
+    STALE,
+    INCOMPLETE,
+    VERIFY
+};
+enum { MAX_STATE = 268435456, MAX_LIVE = 16777216 };
+typedef struct {
+    uint64_t pid, base, length, birth;
+} Identity;
+typedef struct {
+    byte *data;
+    size_t size;
+    Identity id;
+} Source;
+typedef struct {
+    uint64_t version, created, updated, hash, size, type, width, start, end, step, big, op, count;
+    Identity id;
+} Header;
+typedef struct {
+    Header h;
+    Candidates set;
+} State;
+int yen_load(const char *, Source *);
+int yen_save(const char *, Source *);
+int yen_live(Source *);
+int yen_store(const char *, State *, bool);
+int yen_fetch(const char *, State *);
+int yen_list(const char *, bool);
+int yen_delete(const char *);
+bool yen_name(const char *);
+uint64_t yen_hash(const byte *, size_t);
+void yen_doctor(const char *);
+#endif
