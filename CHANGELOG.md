@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 · First public version
+
+- Find changing values in snapshots or a running offline game without knowing an address.
+- Refine the search, preview a conditional edit and restore the last observed value.
+- Ship a Windows x64 CLI and a standalone agent skill targeting JSON schema 1.
 
 - Validate successful JSON responses by command, including live edits.
 - Test session decoding, CLI argument parsing and restoration after a new observation.

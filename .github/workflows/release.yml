@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a prerelease from a signed version tag (leave unchecked to rehearse on main)
+        description: Publish a release from a signed version tag (leave unchecked to rehearse on main)
         type: boolean
         default: false
 permissions:
@@ -83,11 +83,15 @@ jobs:
         run: |
           python3 .github/release/guard.py publish
           bash .github/release/verify.sh
-      - name: Recheck live authorization and create the prerelease
+      - name: Recheck live authorization and create the release
         env:
           GH_TOKEN: ${{ github.token }}
           READER: ${{ secrets.YEN_VARIABLES_READER }}
         run: |
           GH_TOKEN="$READER" bash .github/release/authorized.sh
           unset READER
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes
+          options=(--prerelease --generate-notes)
+          if [[ "$GITHUB_REF_NAME" == v0.3.0 ]]; then
+            options=(--latest --title "yen v0.3.0" --notes-file .github/v0.3.0.md)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag "${options[@]}"
