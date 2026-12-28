@@ -159,7 +159,7 @@ with tempfile.TemporaryDirectory() as directory:
     Path(directory, 'yen-health.yen.tmp').unlink()
     assert run('refine --input damaged.bin --session health --decreased')['total_matches']==1
     assert run('matches --session health')['matches']==[{'offset':'0x100','value':'75'}]
-    for command in ('watch',):
+    for command in ('watch', 'wait'):
         run(command+' --session health', 2)
         run(command+' --session health --game Game.exe', 7)
         run(command+' --session health --game Game.exe --offset 256', 2)

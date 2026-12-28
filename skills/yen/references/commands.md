@@ -34,8 +34,21 @@ yen watch --game Game.exe --session hp --duration 5000 --interval 100 --json
 Watch compares fresh reads to the saved value. It stops on the first difference,
 including one present at startup. Report only the observed window. Treat gaps,
 cancellation and failed reads as missing evidence. Never edit to keep a value
-in place. Watch leaves the session intact.
+in place. Neither observation command refines the session.
+
+```sh
+yen wait --game Game.exe --session hp --decreased --timeout 10000 --json
+yen wait --game Game.exe --session hp --value 75 --timeout 2000 --json
+yen wait --game Game.exe --session hp --stable-for 500 --timeout 3000 --json
+```
+
+Choose one predicate. Changed (default), increased and decreased compare with
+the saved observation. Use --changed, --increased or --decreased. Use --value
+for exact equality or --stable-for for a run of equal fresh samples. Inspect
+result.observation.outcome. Only matched satisfies a wait. A timeout is a
+successful command with an unmet condition. Do not poll or retry automatically.
 
 All times are integer milliseconds. The default window is 5000 and the default
 interval is 100. Use 10–1000 for --interval. The window must cover at least
 one interval, at most 60000 ms and at most 601 samples including both ends.
+A stability period must fit within the window and span at least one interval.

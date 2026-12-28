@@ -90,14 +90,27 @@ with tempfile.TemporaryDirectory() as directory:
     for flags in ("--interval 0", "--interval 9", "--interval 1001", "--duration 60001",
                   "--duration 0", "--duration 6010 --interval 10"):
         check("watch " + flags, game, 2)
+    for flags in ("--stable-for 0", "--stable-for 6000", "--stable-for 200 --changed",
+                  "--changed --increased", "--decreased --value 75", "--timeout 0",
+                  "--value 2147483648"):
+        check("wait " + flags, game, 2)
+    wait = "wait --timeout 400 --interval 100 "
+    assert check(wait + "--changed", game)["observation"]["outcome"] == "timeout"
+    assert check(wait + "--stable-for 200", game)["observation"]["outcome"] == "matched"
+    equal = check(wait + "--value 75", game)["observation"]
+    assert equal["samples"] == 1 and equal["outcome"] == "matched"
     watch = "watch --duration 400 --interval 100"
     stable = check(watch, game)["observation"]
     assert stable["outcome"] == "unchanged_in_window" and stable["observed"] == "75"
     assert stable["elapsed_ms"] >= 400 and stable["samples"] == 5 and not stable["gaps"]
     if os.getenv("YEN_TEST_READBACK"):
+        assert instrument(wait + "--stable-for 200", game, "gap.fixture")["observation"]["outcome"] == "inconclusive"
+        assert instrument(wait + "--changed", game, "cancel.fixture")["observation"]["outcome"] == "cancelled"
         instrument(watch, game, "fail-sample.fixture", code=14)
         gap = instrument(watch, game, "gap.fixture")["observation"]
         assert gap["gaps"] and gap["outcome"] == "inconclusive"
+        late = instrument("wait --stable-for 100 --timeout 100", game, "gap.fixture")
+        assert late["observation"]["outcome"] == "inconclusive"
         assert instrument(watch, game, "cancel.fixture")["observation"]["outcome"] == "cancelled"
     assert session.read_bytes() == original
     check("write --expect 74 --value 90", game, 6)
@@ -105,6 +118,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("read --type i32 --offset 256", source)["value"] == "75"
     assert check("write --expect 75 --value 90", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "90"
+    for predicate in ("--changed", "--increased", "--value 90"):
+        match = check(wait + predicate, game)["observation"]
+        assert match["outcome"] == "matched" and match["samples"] == 1
     changed = check(watch, game)["observation"]
     assert changed["outcome"] == "changed" and changed["samples"] == 1
     assert changed["expected"] == "75" and changed["observed"] == "90"
@@ -119,6 +135,7 @@ with tempfile.TemporaryDirectory() as directory:
     signal.unlink()
     Path(directory, "overwrite.done").unlink()
     assert check("read --type i32 --offset 256", source)["value"] == "42"
+    assert check(wait + "--decreased", game)["observation"]["outcome"] == "matched"
     assert check("restore --expect 42", game)["verified"]
     assert check("write --expect 75 --value 90", game)["verified"]
     check("restore --expect 91", game, 6)

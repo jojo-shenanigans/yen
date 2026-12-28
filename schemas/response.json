@@ -17,6 +17,7 @@
         "matches",
         "refine",
         "watch",
+        "wait",
         "read",
         "write",
         "aob",

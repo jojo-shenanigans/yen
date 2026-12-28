@@ -47,6 +47,8 @@ static const Command commands[] = {
     {"aob", INPUT RANGE " pattern max-pattern "},
     {"compare", INPUT TYPE RANGE FILTER " previous "},
     {"refine", " game " INPUT FILTER SESSION_OPTS " limit skip timeout "},
+    {"wait",
+     SESSION_OPTS " game pid timeout interval changed increased decreased value stable-for "},
     {"watch", SESSION_OPTS " game pid duration interval "},
     {"matches", SESSION_OPTS " limit skip "},
     {"show", SESSION_OPTS},
@@ -517,7 +519,7 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         get(a, "offset") || (get(a, "source") && !equal(get(a, "source"), "runtime")) ||
         (get(a, "pid") && (!yen_number(get(a, "pid"), &pid) || !pid)))
         return ARGS;
-    bool watching = includes(" watch ", a->cmd->name);
+    bool watching = includes(" watch wait ", a->cmd->name);
     if (editing || refine || watching) {
         if (w->old.h.version < 2)
             return SESSION;
@@ -530,11 +532,20 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             return ARGS;
     }
     if (watching) {
-        Observation window = {0};
-        if (!window_options(a, "duration", &window))
+        Observation window = {.waiting = equal(a->cmd->name, "wait")};
+        if (!window_options(a, window.waiting ? "timeout" : "duration", &window))
             return ARGS;
-        q->op = CHANGED;
-        return observe(a, w, pid, w->old.set.values, &window);
+        if (get(a, "stable-for")) {
+            if (get(a, "value") || get(a, "changed") || get(a, "increased") ||
+                get(a, "decreased") ||
+                !number(a, "stable-for", 0, window.duration, &window.stable_for) ||
+                window.stable_for < window.interval)
+                return ARGS;
+            q->op = SAME;
+        } else if (filter(a, q, true))
+            return ARGS;
+        const byte *expected = q->op == EQ ? q->low.data : w->old.set.values;
+        return observe(a, w, pid, expected, &window);
     }
     if (editing) {
         bool restore = equal(a->cmd->name, "restore"), dry = get(a, "dry-run") != NULL;
@@ -650,7 +661,7 @@ static int run(const Args *a, Work *w) {
     bool editing = equal(cmd, "write") || equal(cmd, "restore");
     if (editing && !get(a, "game") && (equal(get(a, "source"), "runtime") || name || get(a, "dir")))
         return ARGS;
-    bool watching = includes(" watch ", cmd);
+    bool watching = includes(" watch wait ", cmd);
     if (watching && (!get(a, "game") || a->quiet))
         return ARGS;
     bool existing = watching || refine || matches || show || del || (editing && get(a, "game"));
