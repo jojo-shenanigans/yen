@@ -1,4 +1,5 @@
 """Exercise the installed command contract in a fresh, private directory."""
+from version import version
 import json
 import os
 import shlex
@@ -18,6 +19,14 @@ else:
     schema = json.loads((root/'schemas/response.json').read_text())
     jsonschema.Draft202012Validator.check_schema(schema)
     validator = jsonschema.Draft202012Validator(schema)
+    for command in schema["properties"]["command"]["enum"]:
+        assert not validator.is_valid(dict(schema_version=1, command=command, ok=True, result={}))
+    for command in ('write', 'restore'):
+        edit = dict(type='i32', original='100', value='90', verified=True, pid=1)
+        for key in edit:
+            partial = edit.copy()
+            del partial[key]
+            assert not validator.is_valid(dict(schema_version=1, command=command, ok=True, result=partial))
 launcher = sys.argv[1:-2]
 exe, sandbox = sys.argv[-2:]
 calls = 0
@@ -39,7 +48,7 @@ def run(args, status=0):
 with tempfile.TemporaryDirectory() as directory:
     subprocess.run([*launcher, sandbox], cwd=directory, check=True, timeout=45)
     assert Path(directory, 'initial.bin').read_bytes() == Path(directory, 'reset.bin').read_bytes()
-    assert run('version')['version'] == '0.2.1'
+    assert run('version')['version'] == version
     caps = run('capabilities')
     assert run('doctor')['cwd']
     for command in caps['commands']:
@@ -52,6 +61,11 @@ with tempfile.TemporaryDirectory() as directory:
     run('scan --input initial.bin --type u8 --unknown --value 0', 2)
     run('scan --input initial.bin --type u8 --unknown --session ../bad', 2)
     run('scan --input initial.bin --type u8 --unknown --limit 1001', 2)
+    run('scan --input initial.bin --type u8 --unknown --skip 1073741825', 2)
+    assert not run('scan --input initial.bin --type u8 --unknown --skip 1073741824')['matches']
+    for name in ('数値 🐈.bin', 'e\u0301.bin'):
+        Path(directory, name).write_bytes(b'abc')
+        assert run(f'inspect --input "{name}"')['size'] == 3
     if caps['platform'] != 'windows':
         run('scan --game yen-sandbox.exe --session test --type i32 --value 100', 9)
         run('inspect --source runtime --pid 1 --base 0 --length 8', 9)

@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -12,25 +17,13 @@ concurrency:
 jobs:
   docs:
     runs-on: ubuntu-latest
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          fetch-depth: 2
           persist-credentials: false
-      - id: diff
-        shell: bash
-        run: |
-          code=true
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && git diff --quiet HEAD^ HEAD -- src tests CMakeLists.txt schemas .github benchmarks .clang-format; then
-            code=false
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
       - run: python3 tests/docs.py
   native:
     needs: docs
-    if: needs.docs.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -50,8 +43,7 @@ jobs:
           CC=clang cmake -S . -B build-san -DPython3_EXECUTABLE="$PWD/build/env/bin/python" -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
           cmake --build build-san --parallel
           YEN_SCHEMA=1 ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
-          clang -std=c17 -fsanitize=fuzzer,address,undefined -Isrc tests/fuzz.c src/core.c -o build/fuzz
-          build/fuzz -runs=50000
+          bash tests/fuzz.sh
   wine:
     needs: [docs, native]
     runs-on: ubuntu-latest
@@ -64,8 +56,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 wine64 wine
+          python3 -m venv build-env
+          build-env/bin/pip install jsonschema==4.25.1
           cmake -S . -B build -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
+          cmake --build build --target failed-readback --parallel
       - name: Exercise Windows binaries under Wine
         env:
           WINEPREFIX: ${{ runner.temp }}/yen-wine
@@ -74,17 +69,15 @@ jobs:
         run: |
           wineboot -u
           server=$(find /usr/lib -name 'wineserver*' -executable -print -quit)
-          if [[ -n "$server" ]]; then "$server" -p300; fi
+          if [[ -n "$server" ]]; then "$server" -p300 || echo "Wine server persistence unavailable"; fi
           wine "$PWD/build/unit.exe"
-          python3 tests/test.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
-          python3 tests/live.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
-      - name: Package tested Windows build
-        if: github.event_name != 'pull_request' && github.event.repository.private && github.repository == 'jojo-shenanigans/yen' && github.ref == 'refs/heads/main'
-        run: python3 tests/package.py build/yen.exe
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.event_name != 'pull_request' && github.event.repository.private && github.repository == 'jojo-shenanigans/yen' && github.ref == 'refs/heads/main'
+          YEN_SCHEMA=1 build-env/bin/python tests/test.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
+          YEN_TEST_READBACK="$PWD/build/failed-readback.exe" YEN_SCHEMA=1 build-env/bin/python tests/live.py wine "$PWD/build/yen.exe" "$PWD/build/yen-sandbox.exe"
+          bash tests/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.release && github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.event.repository.visibility == 'public' && github.repository == 'jojo-shenanigans/yen' && vars.YEN_RELEASES == 'enabled'
         with:
-          name: yen-private
+          name: yen-tested
           path: dist/*
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error

@@ -4,34 +4,151 @@
   "additionalProperties": false,
   "required": ["schema_version","command","ok"],
   "properties": {
-    "schema_version": {"const": 1},
-    "command": {"enum":["invalid","version","help","doctor","capabilities","inspect","scan","matches","refine","read","write","aob","restore","snapshot","compare","list","show","delete"]},
+    "schema_version": {"const":1},
+    "command": {
+      "enum": [
+        "invalid",
+        "version",
+        "help",
+        "doctor",
+        "capabilities",
+        "inspect",
+        "scan",
+        "matches",
+        "refine",
+        "read",
+        "write",
+        "aob",
+        "restore",
+        "snapshot",
+        "compare",
+        "list",
+        "show",
+        "delete"
+      ]
+    },
     "ok": {"type":"boolean"},
     "result": {
       "type": "object",
       "properties": {
-        "pid":{"type":"integer","minimum":1,"maximum":4294967295},
-        "addressing":{"const":"absolute"},
-        "value":{"type":"string"},
-        "offset":{"$ref":"#/$defs/offset"},
-        "invalidated_candidates":{"type":"integer","minimum":0,"maximum":4194304},
-        "total_matches":{"type":"integer","minimum":0},
-        "returned_matches":{"type":"integer","minimum":0,"maximum":1000},
-        "truncated":{"type":"boolean"},
-        "complete":{"const":true},
-        "verified":{"type":"boolean"},
-        "matches":{"type":"array","maxItems":1000,"items":{
-          "type":"object","required":["offset","value"],"additionalProperties":false,
-          "properties":{"offset":{"$ref":"#/$defs/offset"},"value":{"type":"string"}}
-        }}
+        "pid": {"type":"integer","minimum":1,"maximum":4294967295},
+        "addressing": {"const":"absolute"},
+        "value": {"type":"string"},
+        "offset": {"$ref":"#/$defs/offset"},
+        "invalidated_candidates": {"type":"integer","minimum":0,"maximum":4194304},
+        "total_matches": {"type":"integer","minimum":0},
+        "returned_matches": {"type":"integer","minimum":0,"maximum":1000},
+        "truncated": {"type":"boolean"},
+        "complete": {"const":true},
+        "verified": {"type":"boolean"},
+        "matches": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "required": ["offset","value"],
+            "additionalProperties": false,
+            "properties": {"offset":{"$ref":"#/$defs/offset"},"value":{"type":"string"}}
+          }
+        },
+        "type": {"type":"string"},
+        "original": {"type":"string"},
+        "version": {"type":"string"},
+        "platform": {"type":"string"},
+        "arch": {"type":"string"},
+        "usage": {"type":"string","pattern":"^yen "},
+        "session": {"type":"string"},
+        "source": {"type":"string"},
+        "kind": {"type":"string"},
+        "fingerprint": {"type":"string"},
+        "birth": {"type":"string"},
+        "op": {"type":"string"},
+        "size": {"type":"integer"},
+        "align": {"type":"integer"},
+        "session_access": {"type":"boolean"},
+        "temp_access": {"type":"boolean"},
+        "readable": {"type":"boolean"},
+        "writable": {"type":"boolean"},
+        "snapshot": {"type":"boolean"},
+        "commands": {"type":"array"},
+        "types": {"type":"array"},
+        "operators": {"type":"array"},
+        "sessions": {"type":"array"},
+        "deleted": {"const":true},
+        "cwd": {"type":["string","null"]},
+        "sources": {"type":"array"},
+        "limits": {"type":"object"}
       },
-      "dependentRequired":{"matches":["type","total_matches","returned_matches","truncated","complete"]}
+      "dependentRequired": {"matches":["type","total_matches","returned_matches","truncated","complete"]}
     },
-    "error":{"type":"object","required":["code","message","retryable"],"additionalProperties":false,
-      "properties":{"code":{"type":"string","pattern":"^[A-Z_]+$"},"message":{"type":"string","minLength":1},"retryable":{"type":"boolean"}}}
+    "error": {
+      "type": "object",
+      "required": ["code","message","retryable"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {"type":"string","pattern":"^[A-Z_]+$"},
+        "message": {"type":"string","minLength":1},
+        "retryable": {"type":"boolean"}
+      }
+    }
   },
-  "$defs":{"offset":{"type":"string","pattern":"^0x[0-9a-f]+$"}},
-  "if":{"properties":{"ok":{"const":true}}},
-  "then":{"required":["result"],"not":{"required":["error"]}},
-  "else":{"required":["error"]}
+  "$defs": {"offset":{"type":"string","pattern":"^0x[0-9a-f]+$"}},
+  "if": {"properties":{"ok":{"const":true}}},
+  "then": {
+    "required": ["result"],
+    "not": {"required":["error"]},
+    "properties": {"command":{"not":{"const":"invalid"}}},
+    "if": {"properties":{"result":{"required":["usage"]}}},
+    "else": {
+      "allOf": [
+        {"if":{"properties":{"command":{"enum":["help"]}}},"then":{"properties":{"result":{"required":["usage"]}}}},
+        {"if":{"properties":{"command":{"enum":["version"]}}},"then":{"properties":{"result":{"required":["version"]}}}},
+        {
+          "if": {"properties":{"command":{"enum":["doctor","capabilities"]}}},
+          "then": {
+            "properties": {"result":{"required":["version","platform","arch","commands","types","operators","sources","limits"]}}
+          }
+        },
+        {
+          "if": {"properties":{"command":{"enum":["doctor"]}}},
+          "then": {"properties":{"result":{"required":["session_access","temp_access","cwd"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"enum":["inspect"]}}},
+          "then": {"properties":{"result":{"required":["kind","size","fingerprint","birth","readable","writable","snapshot"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"enum":["scan","matches","refine","compare","aob"]}}},
+          "then": {"properties":{"result":{"required":["matches"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"enum":["read"]}}},
+          "then": {"properties":{"result":{"required":["offset","type","value"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"enum":["write","restore"]}}},
+          "then": {"properties":{"result":{"required":["type","original","value","verified"]}}}
+        },
+        {
+          "if": {"properties":{"command":{"enum":["snapshot"]}}},
+          "then": {"properties":{"result":{"required":["size","verified"]}}}
+        },
+        {"if":{"properties":{"command":{"enum":["list"]}}},"then":{"properties":{"result":{"required":["sessions"]}}}},
+        {
+          "if": {"properties":{"command":{"enum":["show"]}}},
+          "then": {"properties":{"result":{"required":["session","type","total_matches","source","op","align"]}}}
+        },
+        {"if":{"properties":{"command":{"enum":["delete"]}}},"then":{"properties":{"result":{"required":["deleted"]}}}},
+        {
+          "if": {"properties":{"command":{"enum":["write","restore"]}}},
+          "then": {"properties":{"result":{"oneOf":[{"required":["pid"]},{"required":["offset"]}]}}}
+        },
+        {
+          "if": {"properties":{"command":{"const":"refine"},"result":{"required":["pid"]}}},
+          "then": {"properties":{"result":{"required":["invalidated_candidates","addressing"]}}}
+        }
+      ]
+    }
+  },
+  "else": {"required":["error"]}
 }

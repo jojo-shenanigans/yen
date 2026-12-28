@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "version.h"
 #include <errno.h>
 #include <float.h>
 #include <inttypes.h>
@@ -168,7 +169,7 @@ static bool number(const Args *a, const char *key, uint64_t fallback, uint64_t m
 }
 static void capabilities(const Args *a, const char *dir) {
     printf(
-        "\"version\":\"0.2.1\",\"platform\":\"" PLATFORM "\",\"arch\":\"" ARCH
+        "\"version\":\"" YEN_VERSION "\",\"platform\":\"" PLATFORM "\",\"arch\":\"" ARCH
         "\",\"formats\":[\"json\",\"text\"],\"sources\":[{\"kind\":\"dump\",\"available\":true,"
         "\"writable\":false,\"copy_edit\":true},{\"kind\":\"runtime\",\"available\":" LIVE
         ",\"writable\":" LIVE ",\"game_scan\":" LIVE ",\"conditional_game_edit\":" LIVE
@@ -552,7 +553,7 @@ static int run(const Args *a, Work *w) {
             if (a->quiet)
                 return OK;
             if (equal(cmd, "help")) {
-                puts("yen 0.2.1 | use yen COMMAND --help for options");
+                puts("yen " YEN_VERSION " | use yen COMMAND --help for options");
                 for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
                     printf("  %s%s\n",
                            includes(" list show delete ", commands[i].name) ? "session " : "",
@@ -583,9 +584,9 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "version")) {
         if (!a->quiet && !a->json)
-            printf("yen 0.2.1");
+            printf("yen " YEN_VERSION);
         else if (!a->quiet)
-            printf("\"version\":\"0.2.1\"");
+            printf("\"version\":\"" YEN_VERSION "\"");
         return OK;
     }
     if (includes(" doctor capabilities ", cmd)) {
@@ -731,6 +732,7 @@ static int execute(int argc, char **argv) {
     free(w.next.set.values);
     return fflush(stdout) || ferror(stdout) ? INCOMPLETE : e;
 }
+#ifndef YEN_FUZZ
 int main(int argc, char **argv) {
 #ifdef _WIN32
     wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -759,3 +761,4 @@ int main(int argc, char **argv) {
     return execute(argc, argv);
 #endif
 }
+#endif

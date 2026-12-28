@@ -14,3 +14,8 @@ Confirm explicit permission, the intended game's executable name, and the bottle
 4. To undo, use restore --game Game.exe --session hp --expect 90 --json before refining or deleting the session. This restores the last observed value (75). Never substitute another session or retry a mismatch automatically.
 
 Only little-endian integers and floats in private writable data qualify. Default stride equals the type width. Use --align 1 for packed fields. Scans stop at 4,194,304 candidates. Choose an exact value for large games. Unknown scans can exceed this limit. Check invalidated_candidates after refinement. A released or ineligible location drops out of the results. If zero remain, start over. A new process requires a fresh scan. Confirm a sole surviving candidate by another observed change before editing.
+
+Refining replaces the restore point. If gameplay changes the value after a write,
+confirm the new value independently and request authorization before restoring.
+Never infer the current value from saved matches. A failed read-back leaves the
+outcome uncertain. Stop and inspect the target before taking another action.

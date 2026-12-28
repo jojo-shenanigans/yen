@@ -1,6 +1,12 @@
 # Security
 
-Report issues directly to the repository owner through a private organization channel. Include version, platform, minimal synthetic reproducer, observed behavior and impact. Never send real dumps, session files, credentials, local paths or personal data. Avoid public reports until coordinated disclosure.
+Email [security@relay.jojo.dev.br](mailto:security@relay.jojo.dev.br) or use
+[private reporting](https://github.com/jojo-shenanigans/yen/security/advisories/new)
+when available. Follow the [organization disclosure policy](https://jojo.dev.br/security/).
+Please allow seven days for an initial response before following up by email.
+During development, fixes target the current main branch. Older previews receive no backports.
+
+Please include version, platform, minimal synthetic reproducer, observed behavior and impact. Never send real dumps, session files, credentials, local paths or personal data. Avoid public reports until coordinated disclosure.
 
 Use only authorized local data, offline single-player scenarios and developer-controlled debugging sessions. Never elevate privileges, bypass controls, attach to protected targets or edit executable code. The operator must ensure authorization. OS access checks alone cannot establish consent.
 

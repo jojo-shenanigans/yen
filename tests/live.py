@@ -1,10 +1,18 @@
 """Pass a launcher and its flags, then absolute paths to yen and yen-sandbox."""
+import os
 import json
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+if os.getenv("YEN_SCHEMA"):
+    from jsonschema import Draft202012Validator
+    validator = Draft202012Validator(json.loads(
+        (Path(__file__).resolve().parents[1] / "schemas/response.json").read_text()))
+else:
+    validator = None
 
 launcher = sys.argv[1:-2]
 yen, sandbox = sys.argv[-2:]
@@ -18,11 +26,13 @@ def start(directory):
 
 
 with tempfile.TemporaryDirectory() as directory:
-    def check(command, source, code=0):
-        proc = subprocess.run([*launcher, yen, *command.split(), *source, "--json"],
+    def check(command, source, code=0, binary=yen):
+        proc = subprocess.run([*launcher, binary, *command.split(), *source, "--json"],
                               cwd=directory, capture_output=True, timeout=30)
         assert proc.returncode == code, (proc.stdout, proc.stderr)
         data = json.loads(proc.stdout)
+        if validator:
+            validator.validate(data)
         assert data["ok"] == (code == 0)
         print(command, data, flush=True)
         return data.get("result")
@@ -64,6 +74,22 @@ with tempfile.TemporaryDirectory() as directory:
     check("restore --expect 91", game, 6)
     assert check("restore --expect 90", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "75"
+    # A subsequent change requires a fresh expectation. Refinement moves the baseline.
+    assert check("write --expect 75 --value 90", game)["verified"]
+    assert check("refine --changed", game)["matches"][0]["value"] == "90"
+    assert check("write --expect 90 --value 80", game)["verified"]
+    Path(directory, "spend.fixture").touch()
+    deadline = time.monotonic() + 5
+    while check("read --type i32 --offset 256", source)["value"] != "70":
+        assert time.monotonic() < deadline
+    check("restore --expect 80", game, 6)
+    assert not check("restore --expect 70 --dry-run", game)["verified"]
+    assert check("restore --expect 70", game)["verified"]
+    assert check("read --type i32 --offset 256", source)["value"] == "90"
+    if os.getenv("YEN_TEST_READBACK"):
+        check("write --expect 90 --value 81", game, 15, os.environ["YEN_TEST_READBACK"])
+        assert check("read --type i32 --offset 256", source)["value"] == "81"
+        assert check("restore --expect 81", game)["verified"]
     check("refine --session live --unchanged --limit 0", source)
     assert check("aob --pattern DE", source)["total_matches"] == 1
     check("snapshot --output live.bin", source)
@@ -75,6 +101,7 @@ with tempfile.TemporaryDirectory() as directory:
     check("refine --session live --changed", restarted, 13)
     game = ["--game", "yen-sandbox.exe", "--pid", restarted[3], "--session", "health"]
     check("refine --changed", game, 13)
-    check("write --expect 75 --value 90", game, 13)
+    check("write --expect 90 --value 75", game, 13)
+    check("restore --expect 90", game, 13)
     Path(directory, "stop.fixture").touch()
     other.wait(timeout=90)

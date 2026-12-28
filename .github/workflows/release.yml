@@ -1,0 +1,57 @@
+name: release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: release-${{ github.ref }}
+jobs:
+  authorize:
+    if: github.repository == 'jojo-shenanigans/yen' && github.event.repository.visibility == 'public' && github.ref_type == 'tag' && github.ref_protected && vars.YEN_RELEASES == 'enabled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a verified annotated tag at the current main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_SHA" = "$(git rev-parse origin/main)"
+          test "$GITHUB_REF_NAME" = "v$(python3 tests/version.py)"
+          tag=$(git rev-parse "$GITHUB_REF")
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" --arg tag "$GITHUB_REF_NAME" '.verification.verified and .object.sha == $sha and .tag == $tag'
+  validate:
+    needs: authorize
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+  publish:
+    needs: validate
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Recheck public visibility and tag after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = public
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: yen-tested
+          path: dist
+      - name: Check package integrity
+        working-directory: dist
+        run: sha256sum --strict -c ./*-checksums.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: dist/*
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes

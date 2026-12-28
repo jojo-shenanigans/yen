@@ -7,3 +7,9 @@ Successful searches count all matches even when the page is empty. complete refe
 Named game refine returns invalidated_candidates, the number of prior locations no longer covered by the original eligible allocation. A changed value that fails the filter does not contribute to this count. If all locations expire, the completed result has zero matches. This count belongs to the invocation and is not stored in the session.
 
 Schema v1 permits additive result fields. Incompatible changes require a version bump, updated fixtures and skill instructions. Example invocations are tested in tests/test.py.
+
+Successful command responses require their operation-specific fields. A command
+invoked with --help returns usage instead. For write and restore, require type,
+original, value, verified and exactly one locator (offset for a copy or pid for a
+game). A preview returns verified=false. Require verified=true for a completed
+edit. A verification error can follow a successful write. Never retry automatically.

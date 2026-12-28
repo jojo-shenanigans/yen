@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security concern privately
+    url: https://github.com/jojo-shenanigans/yen/security/policy
+    about: Read the disclosure policy before sharing sensitive details.

@@ -24,3 +24,11 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
+
+## Windows x64 toolchain
+
+The Linux cross-build uses MinGW-w64 and GCC. The Windows archive includes the
+distribution copyright files for the headers, runtime and compiler in licenses/.
+Consult the [GCC Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception-3.1.html)
+for the terms applicable to eligible runtime components. System DLLs are supplied
+by Windows or Wine and are not bundled.
