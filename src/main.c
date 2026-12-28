@@ -40,8 +40,10 @@ static const Command commands[] = {
     {"capabilities", " "},
     {"inspect", INPUT},
     {"read", INPUT TYPE " offset "},
-    {"write", SESSION_OPTS " game pid source input output expect value offset dry-run " TYPE},
-    {"restore", SESSION_OPTS " game pid source input original output offset expect dry-run " TYPE},
+    {"write", SESSION_OPTS
+     " game pid source input output expect value offset dry-run verify-for interval " TYPE},
+    {"restore", SESSION_OPTS
+     " game pid source input original output offset expect dry-run verify-for interval " TYPE},
     {"snapshot", INPUT " output "},
     {"scan", " game " INPUT TYPE RANGE FILTER SESSION_OPTS},
     {"aob", INPUT RANGE " pattern max-pattern "},
@@ -86,7 +88,7 @@ static const char *const advice[] = {
     "Check data representation or rebuild the session.",
     "Reduce the input, pattern or candidate range.",
     "Start a new scan for this source.",
-    "Discard partial output and retry.",
+    "Check for partial effects before any retry.",
     "Recheck the target before retrying.",
     "Select a single game instance by PID and refine to one candidate."};
 typedef struct {
@@ -549,6 +551,9 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
     }
     if (editing) {
         bool restore = equal(a->cmd->name, "restore"), dry = get(a, "dry-run") != NULL;
+        Observation window = {0};
+        if (get(a, "verify-for") && (dry || a->quiet || !window_options(a, "verify-for", &window)))
+            return ARGS;
         Pattern expected, replacement;
         if (!yen_parse(q->type, false, get(a, "expect"), &expected))
             return ARGS;
@@ -572,6 +577,10 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             printf("\"pid\":%" PRIu64
                    ",\"type\":\"%s\",\"original\":\"%s\",\"value\":\"%s\",\"verified\":%s",
                    w->old.h.id.pid, q->type->name, before, after, dry ? "false" : "true");
+        if (window.duration) {
+            q->op = CHANGED;
+            return observe(a, w, pid, replacement.data, &window);
+        }
         return OK;
     }
     if (filter(a, q, refine) || !number(a, "timeout", 0, 86400000, &w->timeout))
@@ -659,6 +668,9 @@ static int run(const Args *a, Work *w) {
     bool refine = equal(cmd, "refine"), matches = equal(cmd, "matches"), show = equal(cmd, "show"),
          del = equal(cmd, "delete");
     bool editing = equal(cmd, "write") || equal(cmd, "restore");
+    if (editing && ((get(a, "interval") && !get(a, "verify-for")) ||
+                    (get(a, "verify-for") && !get(a, "game"))))
+        return ARGS;
     if (editing && !get(a, "game") && (equal(get(a, "source"), "runtime") || name || get(a, "dir")))
         return ARGS;
     bool watching = includes(" watch wait ", cmd);

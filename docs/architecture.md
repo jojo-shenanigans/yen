@@ -30,3 +30,18 @@ Use an existing private directory with a simple ASCII path and names of 1–48 l
 Version 1 targets 64-bit little-endian hosts. The header contains 17 consecutive uint64 fields in order: version, created and updated Unix seconds, source FNV-1a fingerprint, size, zero-based type index, width, start, exclusive end, stride, big-endian flag, operator index, count, PID, base, length and creation FILETIME. Indices follow capabilities order. Dump identity fields after count are zero. A bitmap follows with one bit per source byte, low bit first, followed by packed candidate bytes in ascending offset order (256 MiB cap) and a 64-bit FNV-1a checksum of preceding bytes. This format is internal. No unrelated source bytes are stored except when every offset qualifies.
 
 Supplying a new dump to refine declares it a related generation. Equal size is required but cannot prove common layout. Runtime matching also requires PID, creation time, base and length. A raw snapshot loses that identity. A restore uses the preserved original as the undo record. All bytes outside the selected field must match and the current field must satisfy --expect. Keep the trusted original for each edit. See [security](../SECURITY.md).
+
+## Bounded observation
+
+Watch, wait and optional post-edit checks open a new query/read handle bound
+to the saved instance. The edit handle is closed first. Each sample checks
+that the original allocation still covers the typed field before reading its
+exact width. The sampler keeps constant additional state and never saves a
+session. Existing session size limits still apply at load time.
+
+GetTickCount64 drives absolute deadlines including the final sample. Skip
+missed slots without replaying them. The window covers at most 60 seconds and
+601 scheduled reads. Ctrl+C and Ctrl+Break request cooperative cancellation
+when delivered by the console. A launcher can terminate the process instead.
+Reads are not atomic with allocation checks. Reuse at the same address, short
+transitions between samples and changes after observation may escape detection.

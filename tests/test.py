@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory() as directory:
     run(edit+' --expect 76',6)
     assert not run(edit+' --expect 75 --dry-run')['verified']
     assert not Path(directory, 'edited.bin').exists()
-    for extra in ('--source runtime', '--source typo', '--source dump --pid 1',
+    for extra in ('--verify-for 500', '--interval 50', '--source runtime', '--source typo', '--source dump --pid 1',
                   '--source dump --base 0', '--source dump --length 4'):
         run(edit+' --expect 75 '+extra, 2)
     assert run(edit+' --expect 75 --source dump')['verified']

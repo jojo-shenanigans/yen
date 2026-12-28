@@ -73,3 +73,10 @@ reach the same unique candidate in two calls with 172 + 206 = 378 bytes and
 Each JSON line includes elapsed wall time and the maximum child RSS in bytes
 across yen calls, excluding fixture creation and tokenization. Compare repeated
 runs on the same system. These tiny fixtures do not predict live scan costs.
+
+With watch and wait listed by doctor and the monitoring guidance in SKILL.md,
+the same four cold replays measured 856, 782, 782 and 838 tokens respectively
+(3,258 total, 36.0% below v0.3.1). This measures discovery overhead. Live
+monitoring has a separate check in tests/live.py that bounds the tested UTF-8
+JSON responses to 512 bytes, including the final newline. The CLI returns one
+document for the entire observation window.

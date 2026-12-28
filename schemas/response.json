@@ -162,6 +162,10 @@
           "else":{"properties":{"result":{"properties":{"observation":{"required":["expected"],"properties":{"outcome":{"enum":["changed","unchanged_in_window","cancelled","inconclusive"]}}}}}}}
         },
         {
+          "if": {"properties":{"command":{"enum":["write","restore"]},"result":{"required":["observation"]}}},
+          "then": {"properties":{"result":{"required":["pid"],"properties":{"verified":{"const":true}}}}}
+        },
+        {
           "if": {"properties":{"command":{"enum":["read"]}}},
           "then": {"properties":{"result":{"required":["offset","type","value"]}}}
         },

@@ -34,6 +34,21 @@ Before editing, confirm that the last match tracks another change in health. A [
 
 Use only offline, single-player games you have permission to modify. [Back up your save first.](SECURITY.md)
 
+### Did the value change again?
+
+With one saved candidate, use one read-only call to watch for a difference
+or wait for a specific condition. These examples require a build with the
+commands listed by `doctor`.
+
+```sh
+yen watch --game Game.exe --session player --duration 5000 --json
+yen wait --game Game.exe --session player --decreased --timeout 10000 --json
+```
+
+Read [the observation outcome](docs/json.md) before deciding what happened.
+An authorized live edit can use `--verify-for 2000` to check two seconds of
+samples after immediate verification. The original restore point stays intact.
+
 ## Build and run
 
 **Experimental · 0.x.** Build on Linux with CMake 3.20+ and a 64-bit C17 compiler. Python 3.10+ enables the CLI tests.

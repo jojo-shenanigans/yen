@@ -22,3 +22,37 @@ invoked with --help returns usage instead. For write and restore, require type,
 original, value, verified and exactly one locator (offset for a copy or pid for a
 game). A preview returns verified=false. Require verified=true for a completed
 edit. A verification error can follow a successful write. Never retry automatically.
+
+## Named game observation
+
+Both watch and wait require one numeric candidate and return pid, type and one
+observation. Check the command status and ok first. Read the outcome even on
+success. Observation is opt-in for real named-game writes and restores with
+--verify-for. These modes reject --quiet. Times are integer milliseconds.
+
+| Outcome | Meaning |
+| --- | --- |
+| changed | First sampled difference from the saved or just-written value |
+| unchanged_in_window | All scheduled samples agreed with the expected value |
+| matched | A wait predicate was satisfied |
+| timeout | The wait completed without a match, exit 0, unlike a scan deadline |
+| inconclusive | Missing samples prevented a conclusion or post-edit observation failed |
+| cancelled | A console interrupt was handled during sampling |
+
+Example of a successful edit followed by an observed difference:
+
+```json
+{"schema_version":1,"command":"write","result":{"pid":123,"type":"i32","original":"75","value":"90","verified":true,"observation":{"outcome":"changed","samples":2,"gaps":0,"elapsed_ms":101,"expected":"90","observed":"42"}},"ok":true}
+```
+
+The last valid sample is observed, omitted when samples is zero. For wait,
+expected is the comparison value, or stable_for_ms replaces it for stability.
+Elapsed time starts at sampling and includes scheduling delays. Gaps count
+skipped sample slots. A predicate may match on the first read. Stability starts
+with a fresh sample and resets on a difference or missed slot.
+
+Standalone read or identity errors use the existing error envelope. If immediate
+verification succeeded but the follow-up failed, ok and verified remain true.
+The observation carries inconclusive and error_code. No automatic retry or
+rollback occurs. Treat a broken output stream as uncertain. Never infer durable
+game state from sampled memory.

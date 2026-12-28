@@ -113,10 +113,34 @@ with tempfile.TemporaryDirectory() as directory:
         assert late["observation"]["outcome"] == "inconclusive"
         assert instrument(watch, game, "cancel.fixture")["observation"]["outcome"] == "cancelled"
     assert session.read_bytes() == original
+    edit = "write --expect 75 --value 90"
+    for flags in ("--interval 100", "--verify-for 0", "--verify-for 100 --dry-run",
+                  "--verify-for 100 --interval 101"):
+        check(edit + " " + flags, game, 2)
+    if os.getenv("YEN_TEST_READBACK"):
+        observed_edit = edit + " --verify-for 500 --interval 100"
+        for marker, samples in (("early.fixture", 1), ("delayed.fixture", 2)):
+            result = instrument(observed_edit, game, marker, writes=1)
+            Path(directory, "overwrite.fixture").unlink()
+            Path(directory, "overwrite.done").unlink()
+            observation = result["observation"]
+            assert result["verified"] and observation["outcome"] == "changed"
+            assert observation["expected"] == "90" and observation["observed"] == "42"
+            assert observation["samples"] == samples and session.read_bytes() == original
+            assert check("restore --expect 42", game)["verified"]
+        for marker, error in (("fail-followup.fixture", "INCOMPLETE"),
+                              ("deny-followup.fixture", "PERMISSION_DENIED")):
+            failed = instrument(observed_edit, game, marker, writes=1)
+            assert failed["verified"] and failed["observation"]["outcome"] == "inconclusive"
+            assert failed["observation"]["error_code"] == error
+            assert check("read --type i32 --offset 256", source)["value"] == "90"
+            assert check("restore --expect 90", game)["verified"]
+            assert session.read_bytes() == original
     check("write --expect 74 --value 90", game, 6)
     assert not check("write --expect 75 --value 90 --dry-run", game)["verified"]
     assert check("read --type i32 --offset 256", source)["value"] == "75"
-    assert check("write --expect 75 --value 90", game)["verified"]
+    held = check(edit + " --verify-for 400", game)
+    assert held["verified"] and held["observation"]["outcome"] == "unchanged_in_window"
     assert check("read --type i32 --offset 256", source)["value"] == "90"
     for predicate in ("--changed", "--increased", "--value 90"):
         match = check(wait + predicate, game)["observation"]
@@ -139,7 +163,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("restore --expect 42", game)["verified"]
     assert check("write --expect 75 --value 90", game)["verified"]
     check("restore --expect 91", game, 6)
-    assert check("restore --expect 90", game)["verified"]
+    restored = check("restore --expect 90 --verify-for 400", game)
+    assert restored["verified"] and restored["observation"]["expected"] == "75"
+    assert restored["observation"]["outcome"] == "unchanged_in_window"
     assert check("read --type i32 --offset 256", source)["value"] == "75"
     # A subsequent change requires a fresh expectation. Refinement moves the baseline.
     assert check("write --expect 75 --value 90", game)["verified"]

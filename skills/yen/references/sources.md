@@ -19,3 +19,19 @@ Refining replaces the restore point. If gameplay changes the value after a write
 confirm the new value independently and request authorization before restoring.
 Never infer the current value from saved matches. A failed read-back leaves the
 outcome uncertain. Stop and inspect the target before taking another action.
+
+## Observe without refining
+
+For one confirmed candidate, use [watch or wait](commands.md) instead of repeated
+calls. After an authorized preview succeeds, an optional real edit can include
+a bounded follow-up in the same invocation.
+
+```sh
+yen write --game Game.exe --session hp --expect 75 --value 90 --verify-for 2000 --json
+```
+
+Use --verify-for only with real named-game writes or restores. Check verified
+first, then observation.outcome. A changed value, cancellation or inconclusive
+read leaves the edit committed. Report the evidence, stop and check gameplay.
+Never reapply or restore automatically. The saved session still contains the
+pre-edit observation. A later watch uses that older baseline.
