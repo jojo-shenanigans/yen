@@ -251,6 +251,8 @@ with tempfile.TemporaryDirectory() as directory:
         run(command+' --session health', 2)
         run(command+' --session health --game Game.exe', 7)
         run(command+' --session health --game Game.exe --offset 256', 2)
+    run('session fork --session health --slot 1 --candidate 1 --as denied --input damaged.bin --unchanged', 2)
+    assert not Path(directory, 'yen-denied.yen').exists()
     run(checkpoint+'2 --event spend')
     history = 'session history --session health'
     h = run(history+' --skip 1 --limit 1')

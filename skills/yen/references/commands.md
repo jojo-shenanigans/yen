@@ -122,3 +122,15 @@ Use the guarded session name for an independently authorized write or restore.
 Preview with --dry-run and the expected live value. Both operations recheck
 the saved condition. The context field is never part of the write. If the
 condition changes, stop and verify the target again from the original search.
+
+## Explicit selection (1.1+)
+
+For an authorized single-field experiment, checkpoint first. Read the slot
+with matches and confirm the intended row. Count from 1 across the entire
+slot, including skipped rows. Use the actual PID and a fresh destination.
+
+`yen session fork --game Game.exe --pid 123 --session hp --slot 1 --candidate 2 --unchanged --as trial --json`
+
+Require a single returned match with the same offset, type and value.
+Selection does not establish authority. Never pass an address or ordinal to
+write or restore. Follow the [live checks](sources.md) on the new session.

@@ -288,6 +288,35 @@ with tempfile.TemporaryDirectory() as directory:
         return check(command, args, code)
 
     try:
+        pair = [*target, "--session", "pair"]
+        rows = check("scan --type f64 --value 81927.125", pair)["matches"]
+        # Wine can retain additional copies on the stack.
+        offsets = [int(row["offset"], 16) for row in rows]
+        index = offsets.index(int(region[5], 16) + 136)
+        assert index > 0 and offsets[index-1] == offsets[index] - 8
+        ordinal = str(index + 1)
+        check("session checkpoint --session pair --slot 1", [])
+        pick = "session fork --slot 1 --as second --unchanged --candidate "
+        for invalid in ("0", str(len(rows)+1), "-1", "18446744073709551616"):
+            probe(pick + invalid, pair, 2)
+        probe(pick.replace("--unchanged", "--changed") + "1", pair, 2)
+        probe(pick + ordinal, [*target[:2], "--session", "pair"], 2)
+        assert not Path(directory, "yen-second.yen").exists()
+        selected_row = probe(pick + ordinal, pair)
+        assert selected_row["matches"] == [rows[index]] and selected_row["candidate"] == index + 1
+        probe(pick + ordinal, pair, 7)
+        single = [*target, "--session", "second"]
+        edit_double = "write --expect 81927.125 --value 99999"
+        probe(edit_double, pair, 16)
+        probe(edit_double + " --candidate 2", pair, 2)
+        assert not probe(edit_double + " --dry-run", single)["verified"]
+        assert check(edit_double, single)["verified"]
+        probe(pick.replace("second", "stalevalue") + ordinal, pair, 6)
+        assert not Path(directory, "yen-stalevalue.yen").exists()
+        assert check("read --offset 128 --type f64", region)["value"] == "81927.125"
+        assert check("read --offset 136 --type f64", region)["value"] == "99999"
+        assert check("restore --expect 99999", single)["verified"]
+        assert check("matches --session pair --slot 1", [])["matches"] == rows
         found = check("scan --type u32 --value 314159265", duplicates)
         assert found["total_matches"] == 2
         tick = field(4092)

@@ -7,6 +7,8 @@ static volatile uint32_t *counters(void) {
     volatile uint32_t *p = VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (p) {
         p[0] = p[1022] = 314159265;
+        volatile double *values = (volatile double *)(p + 32);
+        values[0] = values[1] = 81927.125;
         p[2] = 17;
         p[1024] = 29;
         p[3] = p[1025] = 71;

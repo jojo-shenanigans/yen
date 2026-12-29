@@ -75,6 +75,7 @@
         "addressing": {"const":"absolute"},
         "value": {"type":"string"},
         "offset": {"$ref":"#/$defs/offset"},
+        "candidate": {"type":"integer","minimum":1,"maximum":65536},
         "invalidated_candidates": {"type":"integer","minimum":0,"maximum":4194304},
         "total_matches": {"type":"integer","minimum":0},
         "returned_matches": {"type":"integer","minimum":0,"maximum":1000},

@@ -172,3 +172,11 @@ and behavior evidence are local working data, not portable archives. On exit
 Never patch a header. File restore needs the untouched original and a new output.
 Game restore requires the same live identity, session, guards and expected
 value. Refinement changes the restore point. Rescanning cannot recover it.
+
+## Checkpoint selection (1.1+)
+
+A successful named-game session fork with --candidate echoes the one-based
+checkpoint ordinal in candidate and returns one match. Require --pid,
+--unchanged and a visible first page. Changed bytes fail with exit 6,
+expired locations with 13. Guarded branches remain unsupported. Selection
+is read-only and preserves the parent. See [commands](../skills/yen/references/commands.md).

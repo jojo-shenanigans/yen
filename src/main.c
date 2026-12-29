@@ -63,7 +63,7 @@ static const Command commands[] = {
     {"watch", SESSION_OPTS " game pid duration interval "},
     {"matches", SESSION_OPTS " limit skip slot "},
     {"show", SESSION_OPTS},
-    {"fork", SESSION_OPTS " slot as game " INPUT FILTER " limit skip timeout "},
+    {"fork", SESSION_OPTS " slot as candidate game " INPUT FILTER " limit skip timeout "},
     {"history", SESSION_OPTS " limit skip "},
     {"health", SESSION_OPTS " game " INPUT " timeout "},
     {"diff", SESSION_OPTS " slot to limit skip "},
@@ -1200,11 +1200,31 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         return ARGS;
     if (w->timeout)
         q->cancel = expired;
-    int e = yen_game(game, pid, q, refine ? &w->old : NULL, &w->next, w);
+    State selected;
+    const State *prior = refine ? &w->old : NULL;
+    size_t ordinal = 0;
+    if (get(a, "candidate")) {
+        if (!prior || !pid || !get(a, "unchanged") || q->op != SAME || w->skip || !w->limit ||
+            !number(a, "candidate", 0, prior->set.count, &ordinal) || !ordinal)
+            return ARGS;
+        // Borrow one checkpoint row without changing ownership or the saved restore point.
+        selected = *prior;
+        selected.set.bits += (ordinal - 1) * sizeof(Location);
+        selected.set.values += (ordinal - 1) * q->width;
+        selected.set.count = selected.h.count = 1;
+        prior = &selected;
+    }
+    int e = yen_game(game, pid, q, prior, &w->next, w);
     if (e)
         return e;
     if (expired(w))
         return TIMEOUT;
+    if (ordinal) {
+        if (w->next.invalidated_candidates)
+            return STALE;
+        if (w->next.set.count != 1 || memcmp(prior->set.values, w->next.set.values, q->width))
+            return MISMATCH;
+    }
     if (get(a, "as") && w->old.set.count && w->next.invalidated_candidates == w->old.set.count)
         return STALE;
     if (equal(a->cmd->name, "health"))
@@ -1216,6 +1236,8 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         printf("\"invalidated_candidates\":%" PRIu64 ",", (uint64_t)w->next.invalidated_candidates);
     if (get(a, "as"))
         printf("\"session\":\"%s\",", get(a, "as"));
+    if (ordinal)
+        printf("\"candidate\":%zu,", ordinal);
     return game_page(w, &w->next);
 }
 
@@ -1291,6 +1313,8 @@ static int run(const Args *a, Work *w) {
             return behavior_command(a, w, dir, name);
         return equal(cmd, "forget") ? forget(a, dir, name) : baseline(a, w, dir, name);
     }
+    if (get(a, "candidate") && !get(a, "game"))
+        return ARGS;
     const char *branch = get(a, "as");
     if (equal(cmd, "context") &&
         (!branch || !yen_name(branch) || equal(name, branch) || !get(a, "game")))
