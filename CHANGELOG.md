@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 · Local development
+
+- Preview a [propagation test](skills/yen/references/commands.md) on 2–16
+  checkpoint candidates. Require explicit authorization for one live write.
+- Report first matches, final matches and missed samples in one shared window.
+  A failed observation preserves the verified write receipt. No automatic
+  retries, peer edits or rollback.
+
 ## 1.1.0 · Local development
 
 - Select one unchanged numeric game checkpoint row by ordinal in a fresh fork.
