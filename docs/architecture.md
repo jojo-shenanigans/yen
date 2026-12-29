@@ -101,7 +101,9 @@ purchases with optional idle periods. It cannot reconstruct a sum over a collect
 
 Experimental discovery sorts no raw memory and evaluates no user expressions.
 It partitions candidates by training behavior, then visits eligible pairs in
-baseline order. One allocation holds at most 65,536 series (2.5 MiB on the
+baseline order. Only pairs that pass the held-out event yield explanations.
+Both operands and the displayed balance come from that same final frame.
+One allocation holds at most 65,536 series (2.5 MiB on the
 supported 64-bit ABI) beyond the eight bounded frames. The single-threaded
 search checks its elapsed-time budget every 128 candidates and pairs. The
 default is 5 seconds, with a 60-second maximum. Deadlines are cooperative

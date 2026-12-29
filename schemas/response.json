@@ -69,7 +69,7 @@
         "persistence":{"const":"unknown"},
         "stop":{"enum":["missing_baseline","complete","need_events","candidate_limit","pair_limit","timeout"]},
         "pairs_checked":{"type":"integer","minimum":0,"maximum":65536},
-        "explanations":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["earned_id","spent_id","earned","spent","validation_balance"],"properties":{"earned_id":{"type":"integer","minimum":1,"maximum":65536},"spent_id":{"type":"integer","minimum":1,"maximum":65536},"earned":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"spent":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"validation_balance":{"type":"integer","minimum":-2147483648,"maximum":2147483647}}}},
+        "explanations":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["earned_id","spent_id","earned","spent","validation_balance","validation_frame"],"properties":{"validation_frame":{"type":"integer","minimum":1,"maximum":8},"earned_id":{"type":"integer","minimum":1,"maximum":65536},"spent_id":{"type":"integer","minimum":1,"maximum":65536},"earned":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"spent":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"validation_balance":{"type":"integer","minimum":-2147483648,"maximum":2147483647}}}},
         "guarded":{"const":true},
         "pid": {"type":"integer","minimum":1,"maximum":4294967295},
         "addressing": {"const":"absolute"},

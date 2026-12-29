@@ -522,6 +522,11 @@ with tempfile.TemporaryDirectory() as directory:
     run('matches --session proof',7)
     run('write --session proof --game Game.exe --expect 75 --value 90 --dry-run',7)
 
+with tempfile.TemporaryDirectory() as directory:
+    capture_trace(rows[:-1]+[(72,25)], events[:-1]+['earn --amount 5'])
+    pair, = run(discover.replace('42,37','42,47'))['explanations']
+    assert (pair['validation_frame'],pair['earned'],pair['spent'],pair['validation_balance'])==(6,72,25,47)
+
 for options in (dict(initial_spent=0), {}, dict(collection=True), dict(unavailable=True),
                 dict(mirror=True), dict(decoy=True), dict(unavailable=True, cache=True)):
     with tempfile.TemporaryDirectory() as directory:
@@ -540,9 +545,11 @@ for options in (dict(initial_spent=0), {}, dict(collection=True), dict(unavailab
         assert result['survivors']==(2 if options.get('mirror') else 1)
         assert result['holdout_rejections']==int(options.get('decoy',False))
         offset=options.get('initial_spent',7)+(100 if options.get('cache') else 0)
-        assert (67+offset,25+offset,37) in {
+        assert (67+offset,30+offset,37) in {
             (e['earned'],e['spent'],e['validation_balance']) for e in result['explanations']}
         for e in result['explanations']:
+            assert e['validation_frame']==6
+            assert e['earned']-e['spent']==e['validation_balance']==37
             ids=f" --earned {e['earned_id']} --spent {e['spent_id']}"
             assert run(one+ids)['verdict']=='consistent'
 

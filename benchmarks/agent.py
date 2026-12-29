@@ -22,7 +22,7 @@ CASES = {
 }
 
 
-EXTRA = {'resumed': ('confirm', '75'), 'derived': ('consistent', 67, 25),
+EXTRA = {'resumed': ('confirm', '75'), 'derived': ('consistent', 67, 30),
          'synchronized': ('inconclusive', 2)}
 
 

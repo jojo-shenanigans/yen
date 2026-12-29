@@ -124,8 +124,11 @@ known ID. A failed prerequisite returns the check verdict without an ID list.
 ## Experimental pair search
 
 Discover reads only saved frames. It returns at most eight explanations in
-baseline order. Each includes both IDs, the observed operand values immediately
-before validation and the balance confirmed at the held-out frame. survivors
+baseline order. Each includes both IDs and a one-based validation_frame
+(baseline is 1). Since 1.3.0, earned, spent and validation_balance all refer
+to that final saved frame. The observed operands satisfy
+`earned - spent == validation_balance`. Earlier experimental responses without
+validation_frame used pre-validation operands. Do not interpret them as final totals. survivors
 counts every validated pair visited. pairs_checked includes rejected pairs.
 holdout_rejections counts training fits that failed the last event. Real false
 positives require independent ground truth. See the [evaluation](performance.md).

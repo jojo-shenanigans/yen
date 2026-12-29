@@ -532,7 +532,7 @@ bool yen_discover(const Candidates *const *frames, size_t n, bool game, const Ev
             }
             if (out->survivors < EXPLANATION_LIMIT)
                 out->examples[out->survivors] =
-                    (Explanation){a->id, b->id, a->samples.value[n - 2], b->samples.value[n - 2],
+                    (Explanation){a->id, b->id, a->samples.value[n - 1], b->samples.value[n - 1],
                                   balance->value[n - 1]};
             out->survivors++;
         }

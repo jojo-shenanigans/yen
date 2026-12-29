@@ -20,7 +20,8 @@ static void test_sparse_discovery(void) {
     assert(d.stop == DEADLINE && !d.pairs);
     assert(yen_discover(frames, 4, true, events, &balances, 3, 1, NULL, NULL, &d));
     assert(d.survivors == 1 && d.examples[0].earned_id == 2 && d.examples[0].spent_id == 3);
-    assert(d.examples[0].earned == 67 && d.examples[0].spent == 25);
+    assert(d.examples[0].earned == 67 && d.examples[0].spent == 30);
+    assert(d.examples[0].validation == 37);
     events[1].action = UNKNOWN;
     assert(yen_discover(frames, 4, true, events, &balances, 3, 1, NULL, NULL, &d));
     assert(d.stop == NEED_EVENTS && !d.survivors);

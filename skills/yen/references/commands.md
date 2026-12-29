@@ -104,6 +104,10 @@ actual displayed sequence. No addresses are needed. The default caps are
 65,536 candidates, 4,096 pairs and 5,000 ms. Set --candidates and --pairs to
 1–65,536 and --timeout to 1–60,000 ms.
 
+Read earned and spent directly at validation_frame (one-based, baseline is 1).
+Check that earned minus spent equals validation_balance and the last reported
+balance. Stop on mismatch. The final event is already included.
+
 Report coverage, truncation, ties and validation failures. Treat every surviving
 pair as an observed explanation. A cache may be the only fit. Never use an ID
 as an address, a write target or evidence of persistence. Stop if inconclusive.

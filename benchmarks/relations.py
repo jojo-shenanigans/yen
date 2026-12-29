@@ -60,7 +60,7 @@ def evaluate(exe, runs=10):
                 start = options.get('initial_spent', 7)
                 for pair in result['explanations']:
                     assert pair['validation_balance'] == 37
-                    if (pair['earned'], pair['spent']) == (67+start, 25+start):
+                    if (pair['earned'], pair['spent']) == (67+start, 30+start):
                         hits += 1
                     else:
                         false_positives += 1

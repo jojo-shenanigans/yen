@@ -159,7 +159,7 @@ With context filtering, the four cold agent replays used 915, 841, 841 and
 
 The versioned fixtures in tests/sandbox.c and tests/balance.py (seed 11)
 drive benchmarks/agent.py and tests/live.py. Require assertions. CTest gates
-the four comparable decisions and separately scores resume, the 67 minus 25
+the four comparable decisions and separately scores resume, the 67 minus 30
 relationship and a synchronized second pair. The last case requires an
 inconclusive decision. Neither a held-out event nor an immediate read-back
 proves persistence. The four comparable cold cases cost 3,498 tokens versus

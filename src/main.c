@@ -921,8 +921,8 @@ static int discover(const Args *a, const Trace *trace, Work *w) {
     for (size_t i = 0; i < result.survivors && i < EXPLANATION_LIMIT; i++) {
         const Explanation *e = &result.examples[i];
         printf("%s{\"earned_id\":%zu,\"spent_id\":%zu,\"earned\":%" PRId32 ",\"spent\":%" PRId32
-               ",\"validation_balance\":%" PRId32 "}",
-               i ? "," : "", e->earned_id, e->spent_id, e->earned, e->spent, e->validation);
+               ",\"validation_balance\":%" PRId32 ",\"validation_frame\":%zu}",
+               i ? "," : "", e->earned_id, e->spent_id, e->earned, e->spent, e->validation, n);
     }
     printf("]");
     return OK;
