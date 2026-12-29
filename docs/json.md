@@ -180,3 +180,19 @@ checkpoint ordinal in candidate and returns one match. Require --pid,
 --unchanged and a visible first page. Changed bytes fail with exit 6,
 expired locations with 13. Guarded branches remain unsupported. Selection
 is read-only and preserves the parent. See [commands](../skills/yen/references/commands.md).
+
+## Propagation report (1.2+)
+
+The [propagation workflow](../skills/yen/references/commands.md) returns
+result.propagation instead of observation. target is a one-based checkpoint
+ordinal. count includes that row. preview has zero samples and no rows.
+A real edit reports complete, cancelled or inconclusive. samples counts
+whole rounds. gaps counts missed slots. elapsed_ms and optional per-row
+first_ms use the end of a round relative to the start of monitoring after
+immediate verification. first_ms can be zero. matched_last describes only
+the final full round. No full rounds means an empty rows array.
+
+Only complete with zero gaps supports a claim about the sampled window.
+An error_code after a verified edit describes a monitoring failure. Keep
+the edit receipt and do not repeat the operation. Errors during transfer
+or read-back retain the existing uncertain mutation contract.

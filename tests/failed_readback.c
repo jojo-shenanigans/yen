@@ -59,6 +59,8 @@ static BOOL overwrite(void) {
 
 static BOOL read_fixture(HANDLE process, LPCVOID address, LPVOID data, SIZE_T size, SIZE_T *count) {
     reads++;
+    if (attempted && !writer && active("fail-group.fixture"))
+        return FALSE;
     if (attempted && active("fail-verify.fixture"))
         return FALSE;
     if (active("fail-sample.fixture") || (reads == 3 && active("fail-followup.fixture")))

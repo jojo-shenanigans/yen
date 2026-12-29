@@ -340,6 +340,19 @@ static BOOL WINAPI interrupt_watch(DWORD event) {
     return TRUE;
 }
 
+static size_t finish_sample(Observation *o, uint64_t start, size_t next, size_t due, size_t last) {
+    // Skip missed slots instead of counting bursts of catch-up reads as evidence.
+    o->elapsed = GetTickCount64() - start;
+    size_t slot = o->elapsed >= o->duration ? last : (size_t)o->elapsed / o->interval;
+    // A late final read can miss a full interval even after slot is capped.
+    size_t skipped = slot - next;
+    if (!skipped && o->elapsed - due >= o->interval)
+        skipped = 1;
+    o->gaps += skipped;
+    o->samples++;
+    return slot;
+}
+
 static int sample_window(HANDLE process, Location loc, const Query *q, const byte *expected,
                          Observation *o) {
     const void *address = (const void *)(uintptr_t)loc.address;
@@ -371,15 +384,8 @@ static int sample_window(HANDLE process, Location loc, const Query *q, const byt
         if (!yen_format(q, value, o->observed))
             return CORRUPT;
 
-        // Skip missed slots instead of counting bursts of catch-up reads as evidence.
-        o->elapsed = GetTickCount64() - start;
-        size_t slot = o->elapsed >= o->duration ? last : (size_t)o->elapsed / o->interval;
-        // A late final read can miss a full interval even after slot is capped.
-        size_t skipped = slot - next;
-        if (!skipped && o->elapsed - due >= o->interval)
-            skipped = 1;
-        o->gaps += skipped;
-        o->samples++;
+        size_t slot = finish_sample(o, start, next, due, last);
+        bool skipped = slot != next || o->elapsed - due >= o->interval;
         if (InterlockedCompareExchange(&interrupted, 0, 0)) {
             o->outcome = "cancelled";
             return OK;
@@ -500,6 +506,108 @@ int yen_game_edit(const char *name, uint64_t pid, const State *state, const Patt
     (void)name;
     (void)pid;
     (void)dry;
+    return UNSUPPORTED;
+#endif
+}
+
+#ifdef _WIN32
+static int sample_group(HANDLE process, const State *group, const Pattern *replacement,
+                        Propagation *report, uint64_t start) {
+    Observation *o = &report->window;
+    const Location *locations = (const Location *)group->set.bits;
+    size_t last = (o->duration + o->interval - 1) / o->interval;
+    for (size_t next = 0; next <= last;) {
+        size_t due = next == last ? o->duration : next * o->interval;
+        uint64_t elapsed = GetTickCount64() - start;
+        if (InterlockedCompareExchange(&interrupted, 0, 0)) {
+            o->outcome = "cancelled";
+            return OK;
+        }
+        if (elapsed < due) {
+            Sleep((DWORD)(due - elapsed));
+            continue;
+        }
+        // Commit only full rounds so every candidate has the same sample count.
+        bool matches[PROPAGATION_MAX];
+        for (size_t i = 0; i < group->set.count; i++) {
+            int e = check_field(process, group, locations[i], replacement);
+            if (e && e != MISMATCH)
+                return e;
+            matches[i] = !e;
+        }
+        next = finish_sample(o, start, next, due, last) + 1;
+        for (size_t i = 0; i < group->set.count; i++) {
+            if (matches[i] && !report->seen[i])
+                report->first_ms[i] = o->elapsed;
+            report->seen[i] |= matches[i];
+            report->last[i] = matches[i];
+        }
+    }
+    o->outcome = o->gaps ? "inconclusive" : "complete";
+    return OK;
+}
+#endif
+
+int yen_game_propagate(const char *name, uint64_t pid, const State *target, const State *group,
+                       const Pattern *expected, const Pattern *replacement, bool dry,
+                       bool authorized, EditReceipt *receipt, Propagation *report) {
+    *receipt = (EditReceipt){0};
+    const Header *h = &group->h, *t = &target->h;
+    Observation *o = &report->window;
+    if (dry == authorized || !pid || !expected->size || expected->size > 8 ||
+        replacement->size != expected->size ||
+        !memcmp(expected->data, replacement->data, expected->size) ||
+        (!dry && (o->interval < OBSERVE_MIN_MS || o->interval > 1000 || o->duration < o->interval ||
+                  o->duration > OBSERVE_MAX_MS ||
+                  (o->duration + o->interval - 1) / o->interval >= OBSERVE_MAX_SAMPLES)))
+        return ARGS;
+    if (t->count != 1 || target->set.count != 1 || h->count < 2 || h->count > PROPAGATION_MAX ||
+        h->count != group->set.count)
+        return AMBIGUOUS;
+    if (h->version < 2 || h->version > 3 || t->version != 3 || h->type != t->type ||
+        h->width != expected->size || h->width != t->width || h->big || h->created != t->created ||
+        h->id.pid != pid || t->id.pid != pid || t->id.birth != h->id.birth ||
+        t->id.base != h->id.base)
+        return STALE;
+    const Location *locations = (const Location *)group->set.bits;
+    report->target = 0;
+    for (size_t i = 0; i < h->count; i++) {
+        if (i && locations[i].address < locations[i - 1].address + h->width)
+            return ARGS;
+        if (!memcmp(locations + i, target->set.bits, sizeof(Location)))
+            report->target = i + 1;
+        if (memcmp(group->set.values + i * h->width, expected->data, h->width))
+            return MISMATCH;
+    }
+    if (!report->target)
+        return STALE;
+#ifdef _WIN32
+    Identity identity = h->id;
+    HANDLE reader = NULL;
+    int e = open_game(name, pid, &identity, false, &reader);
+    for (size_t i = 0; !e && i < h->count; i++)
+        e = check_field(reader, group, locations[i], expected);
+    if (!e) {
+        InterlockedExchange(&interrupted, 0);
+        if (!SetConsoleCtrlHandler(interrupt_watch, TRUE))
+            e = UNAVAILABLE;
+        else {
+            if (InterlockedCompareExchange(&interrupted, 0, 0))
+                e = INCOMPLETE;
+            else
+                e = yen_game_edit(name, pid, target, expected, replacement, dry, false, receipt);
+            if (!e && !dry) {
+                o->outcome = "inconclusive";
+                report->error = sample_group(reader, group, replacement, report, GetTickCount64());
+            }
+            SetConsoleCtrlHandler(interrupt_watch, FALSE);
+        }
+    }
+    if (reader)
+        CloseHandle(reader);
+    return e;
+#else
+    (void)name;
     return UNSUPPORTED;
 #endif
 }

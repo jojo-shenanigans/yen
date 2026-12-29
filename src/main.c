@@ -41,8 +41,8 @@ static const Command commands[] = {
     {"capabilities", " "},
     {"inspect", INPUT},
     {"read", INPUT TYPE " offset "},
-    {"write", SESSION_OPTS
-     " game pid source input output expect value offset dry-run verify-for interval " TYPE},
+    {"write", SESSION_OPTS " game pid source input output expect value offset dry-run verify-for "
+                           "interval peers peer-slot authorize-propagation " TYPE},
     {"restore", SESSION_OPTS
      " game pid source input original output offset expect dry-run verify-for interval " TYPE},
     {"snapshot", INPUT " output "},
@@ -167,7 +167,9 @@ static int parse(Args *a, int argc, char **argv) {
         if (!includes(a->cmd->options, k) || get(a, k) || a->count >= 40)
             return ARGS;
         const char *v = "1";
-        if (!includes(" no-path dry-run unknown changed unchanged increased decreased ", k)) {
+        if (!includes(" no-path dry-run authorize-propagation unknown changed unchanged increased "
+                      "decreased ",
+                      k)) {
             if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2))
                 return ARGS;
             v = argv[i];
@@ -1179,7 +1181,23 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         if (!yen_format(q, expected.data, before) || !yen_format(q, replacement.data, after))
             return CORRUPT;
         EditReceipt receipt;
-        int e = yen_game_edit(game, pid, &w->old, &expected, &replacement, dry, restore, &receipt);
+        Propagation report = {.window = window};
+        const char *peers = get(a, "peers");
+        int e;
+        if (peers) {
+            size_t slot;
+            if (!number(a, "peer-slot", 0, CHECKPOINT_SLOTS, &slot) || !slot)
+                return ARGS;
+            char group_path[1050];
+            Checkpoint cp = {0};
+            const char *dir = get(a, "dir");
+            e = read_slot(group_path, dir ? dir : ".", peers, slot, &w->next, &cp);
+            if (e)
+                return e;
+            e = yen_game_propagate(game, pid, &w->old, &w->next, &expected, &replacement, dry,
+                                   get(a, "authorize-propagation") != NULL, &receipt, &report);
+        } else
+            e = yen_game_edit(game, pid, &w->old, &expected, &replacement, dry, restore, &receipt);
         if (e) {
             if (receipt.attempted && !a->quiet)
                 printf("\"mutation\":\"uncertain\",\"requested_bytes\":%zu,\"bytes_reported\":%zu",
@@ -1190,6 +1208,25 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             printf("\"pid\":%" PRIu64
                    ",\"type\":\"%s\",\"original\":\"%s\",\"value\":\"%s\",\"verified\":%s",
                    w->old.h.id.pid, q->type->name, before, after, dry ? "false" : "true");
+        if (peers) {
+            const Observation *o = &report.window;
+            printf(",\"propagation\":{\"target\":%zu,\"count\":%zu,\"outcome\":\"%s\","
+                   "\"samples\":%zu,\"gaps\":%zu,\"elapsed_ms\":%" PRIu64,
+                   report.target, w->next.set.count, dry ? "preview" : o->outcome, o->samples,
+                   o->gaps, o->elapsed);
+            if (report.error)
+                printf(",\"error_code\":\"%s\"", errors[report.error]);
+            printf(",\"rows\":[");
+            for (size_t i = 0; o->samples && i < w->next.set.count; i++) {
+                printf("%s{\"candidate\":%zu,\"matched_last\":%s", i ? "," : "", i + 1,
+                       report.last[i] ? "true" : "false");
+                if (report.seen[i])
+                    printf(",\"first_ms\":%" PRIu64, report.first_ms[i]);
+                putchar('}');
+            }
+            printf("]}");
+            return OK;
+        }
         if (window.duration) {
             q->op = CHANGED;
             return observe(a, w, pid, replacement.data, &window);
@@ -1325,6 +1362,13 @@ static int run(const Args *a, Work *w) {
     bool checking = equal(cmd, "health"), comparing = equal(cmd, "diff");
     bool refine = checking || branch || equal(cmd, "refine"), matches = equal(cmd, "matches"),
          show = equal(cmd, "show"), del = equal(cmd, "delete");
+    if (get(a, "peers") || get(a, "peer-slot") || get(a, "authorize-propagation")) {
+        if (!get(a, "game") || !get(a, "pid") || !get(a, "peers") || !yen_name(get(a, "peers")) ||
+            !get(a, "peer-slot") || a->quiet ||
+            (!!get(a, "dry-run") == !!get(a, "authorize-propagation")) ||
+            (!get(a, "dry-run") && !get(a, "verify-for")))
+            return ARGS;
+    }
     bool editing = equal(cmd, "write") || equal(cmd, "restore");
     if (editing && ((get(a, "interval") && !get(a, "verify-for")) ||
                     (get(a, "verify-for") && !get(a, "game"))))

@@ -63,6 +63,16 @@ typedef struct {
 } EditReceipt;
 int yen_game_edit(const char *, uint64_t, const State *, const Pattern *, const Pattern *, bool,
                   bool, EditReceipt *);
+enum { PROPAGATION_MAX = 16 };
+typedef struct {
+    Observation window;
+    size_t target;
+    int error;
+    bool seen[PROPAGATION_MAX], last[PROPAGATION_MAX];
+    uint64_t first_ms[PROPAGATION_MAX];
+} Propagation;
+int yen_game_propagate(const char *, uint64_t, const State *, const State *, const Pattern *,
+                       const Pattern *, bool, bool, EditReceipt *, Propagation *);
 int yen_load(const char *, Source *, size_t);
 int yen_save(const char *, Source *);
 int yen_live(Source *, const Identity *);

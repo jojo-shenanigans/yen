@@ -133,3 +133,21 @@ These are separate operating system calls. The target can change between
 checks, after verification, or reuse the same address and allocation base.
 A concurrent update to the adjacent word is never part of the requested
 transfer. No claim of atomicity or persistence follows from verification.
+
+## Propagation
+
+The single-candidate write path accepts an optional group checkpoint.
+The CLI requires an explicit PID, both peer options and either a dry run
+or explicit propagation authorization with a bounded verification window.
+The game layer rejects mismatched process identities, layouts, overlapping
+fields, missing targets, changed values and no-op replacements. Guarded
+sessions cannot be substituted for an unchanged game fork.
+
+A read-only handle checks all rows before the existing single-target edit
+opens a writer. The writer closes before sampling. All candidates share
+one observation window and one deadline per round. Reads within a round
+are sequential, not atomic. Changes between baseline, edit and sampling
+can be missed or attributed incorrectly. Recheck allocation eligibility
+each round. Never infer a write order from equal round timestamps.
+The 16-row and 601-round limits bound follow-up to 9,616 field reads.
+The session and checkpoint are unchanged. No trace files are required.

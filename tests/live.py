@@ -288,6 +288,56 @@ with tempfile.TemporaryDirectory() as directory:
         return check(command, args, code)
 
     try:
+        group = [*target, "--session", "mirrors"]
+        origin = [*target, "--session", "origin"]
+        hits = check("scan --type u32 --value 172839465", group)["matches"]
+        assert [int(m["offset"], 16) for m in hits] == [int(region[5], 16) + i for i in (64, 68, 72)]
+        check("session checkpoint --session mirrors --slot 1", [])
+        probe("session fork --slot 1 --candidate 1 --unchanged --as origin", group)
+        plan = "write --expect 172839465 --value 99999 --peers mirrors --peer-slot 1"
+        apply = plan + " --authorize-propagation --verify-for 500 --interval 50"
+        for invalid in (plan, plan + " --verify-for 500", plan + " --authorize-propagation",
+                        apply + " --dry-run", apply.replace("--peer-slot 1", ""),
+                        apply.replace("--peers mirrors", ""), apply + " --quiet",
+                        apply.replace("99999", "172839465")):
+            probe(invalid, origin, 2)
+        probe(apply, group, 16)
+        preview = probe(plan + " --dry-run", origin)
+        assert not preview["verified"] and preview["propagation"]["outcome"] == "preview"
+        assert field(64) == field(68) == field(72) == 172839465
+        def propagate(marker=None):
+            if os.getenv("YEN_TEST_READBACK"):
+                result = instrument(apply, origin, marker, writes=1)
+                assert ranges == [(int(region[5], 16) + 64, 4)]
+            else:
+                result = check(apply, origin)
+            assert result["verified"]
+            return result["propagation"]
+
+        report = propagate()
+        assert report["target"] == 1 and report["count"] == 3
+        assert report["outcome"] == ("inconclusive" if report["gaps"] else "complete")
+        assert [r["matched_last"] for r in report["rows"]] == [True, True, False]
+        assert ["first_ms" in r for r in report["rows"]] == [True, True, False]
+        assert field(64) == field(68) == 99999 and field(72) == 172839465
+        probe(apply, origin, 6)
+        assert check("restore --expect 99999", origin)["verified"]
+        if os.getenv("YEN_TEST_READBACK"):
+            for marker, outcome in (("fail-group.fixture", "inconclusive"),
+                                    ("gap.fixture", "inconclusive"),
+                                    ("cancel.fixture", "cancelled")):
+                deadline = time.monotonic() + 5
+                while field(68) != 172839465:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.02)
+                interrupted = propagate(marker)
+                assert interrupted["outcome"] == outcome
+                if marker == "fail-group.fixture":
+                    assert interrupted["error_code"] and interrupted["rows"] == []
+                if marker == "gap.fixture":
+                    assert interrupted["gaps"] > 0
+                assert check("restore --expect 99999", origin)["verified"]
+
         pair = [*target, "--session", "pair"]
         rows = check("scan --type f64 --value 81927.125", pair)["matches"]
         # Wine can retain additional copies on the stack.
@@ -317,6 +367,20 @@ with tempfile.TemporaryDirectory() as directory:
         assert check("read --offset 136 --type f64", region)["value"] == "99999"
         assert check("restore --expect 99999", single)["verified"]
         assert check("matches --session pair --slot 1", [])["matches"] == rows
+        # A separate transition filters out incidental copies before probing f64.
+        Path(directory, "refresh.fixture").touch()
+        assert child.stdout.readline().strip() == "refreshed"
+        assert check("refine --value 36216.75", pair)["total_matches"] == 2
+        check("session checkpoint --session pair --slot 2", [])
+        probe("session fork --slot 2 --candidate 2 --as right --unchanged", pair)
+        right = [*target, "--session", "right"]
+        double_plan = "write --expect 36216.75 --value 99999 --peers pair --peer-slot 2"
+        probe(double_plan.replace("--peers pair --peer-slot 2", "--peers mirrors --peer-slot 1")
+              + " --dry-run", right, 13)
+        assert probe(double_plan + " --dry-run", right)["propagation"]["target"] == 2
+        double_report = check(double_plan + " --authorize-propagation --verify-for 200", right)
+        assert [r["matched_last"] for r in double_report["propagation"]["rows"]] == [False, True]
+        assert check("restore --expect 99999", right)["verified"]
         found = check("scan --type u32 --value 314159265", duplicates)
         assert found["total_matches"] == 2
         tick = field(4092)

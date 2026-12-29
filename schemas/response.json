@@ -82,6 +82,7 @@
         "truncated": {"type":"boolean"},
         "complete": {"const":true},
         "verified": {"type":"boolean"},
+        "propagation": {"$ref":"#/$defs/propagation"},
         "observation": {"$ref":"#/$defs/observation"},
         "matches": {
           "type": "array",
@@ -152,6 +153,31 @@
   },
   "$defs": {
     "offset":{"type":"string","pattern":"^0x[0-9a-f]+$"},
+    "propagation": {
+      "type":"object","additionalProperties":false,
+      "required":["target","count","outcome","samples","gaps","elapsed_ms","rows"],
+      "properties":{
+        "target":{"type":"integer","minimum":1,"maximum":16},
+        "count":{"type":"integer","minimum":2,"maximum":16},
+        "outcome":{"enum":["preview","complete","inconclusive","cancelled"]},
+        "samples":{"type":"integer","minimum":0,"maximum":601},
+        "gaps":{"type":"integer","minimum":0},
+        "elapsed_ms":{"type":"integer","minimum":0},
+        "error_code":{"type":"string"},
+        "rows":{"type":"array","maxItems":16,"items":{
+          "type":"object","additionalProperties":false,"required":["candidate","matched_last"],
+          "properties":{"candidate":{"type":"integer","minimum":1,"maximum":16},
+            "matched_last":{"type":"boolean"},"first_ms":{"type":"integer","minimum":0}}
+        }}
+      },
+      "allOf":[
+        {"if":{"properties":{"outcome":{"const":"complete"}}},
+         "then":{"properties":{"samples":{"minimum":1},"gaps":{"const":0},"rows":{"minItems":2}}}},
+        {"if":{"properties":{"outcome":{"const":"preview"}}},
+         "then":{"properties":{"samples":{"const":0},"rows":{"maxItems":0}}}},
+        {"if":{"required":["error_code"]},"then":{"properties":{"outcome":{"const":"inconclusive"}}}}
+      ]
+    },
     "observation": {
       "type":"object",
       "required":["outcome","samples","gaps","elapsed_ms"],
@@ -287,6 +313,14 @@
   },
   "else": {"required":["error"]},
   "allOf":[{
+    "if":{"required":["result"],"properties":{"result":{"required":["propagation"]}}},
+    "then":{"properties":{"ok":{"const":true},"command":{"const":"write"},"result":{
+      "required":["pid","verified"],"not":{"required":["observation"]},
+      "if":{"properties":{"verified":{"const":false}}},
+      "then":{"properties":{"propagation":{"properties":{"outcome":{"const":"preview"}}}}},
+      "else":{"properties":{"propagation":{"properties":{"outcome":{"not":{"const":"preview"}}}}}}
+    }}}
+  },{
     "if":{"required":["result"],"properties":{"result":{"anyOf":[
       {"required":["mutation"]},{"required":["requested_bytes"]},{"required":["bytes_reported"]}
     ]}}},

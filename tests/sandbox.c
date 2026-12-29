@@ -9,6 +9,7 @@ static volatile uint32_t *counters(void) {
         p[0] = p[1022] = 314159265;
         volatile double *values = (volatile double *)(p + 32);
         values[0] = values[1] = 81927.125;
+        p[16] = p[17] = p[18] = 172839465;
         p[2] = 17;
         p[1024] = 29;
         p[3] = p[1025] = 71;
@@ -22,12 +23,20 @@ static int precision(void) {
         return 1;
     printf("%" PRIu32 " 0x%" PRIxPTR "\n", (uint32_t)GetCurrentProcessId(), (uintptr_t)p);
     fflush(stdout);
-    int moved = 0, released = 0;
+    int moved = 0, released = 0, refreshed = 0;
     for (int i = 0; i < 36000; i++) {
         Sleep(5);
         if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
             return 0;
         p[1023]++;
+        p[17] = p[16];
+        if (!refreshed && GetFileAttributesA("refresh.fixture") != INVALID_FILE_ATTRIBUTES) {
+            volatile double *values = (volatile double *)(p + 32);
+            values[0] = values[1] = 36216.75;
+            refreshed = 1;
+            puts("refreshed");
+            fflush(stdout);
+        }
         if (!released) {
             p[1024] = GetFileAttributesA("shift.fixture") != INVALID_FILE_ATTRIBUTES ? 30 : 29;
             if (GetFileAttributesA("release.fixture") != INVALID_FILE_ATTRIBUTES) {

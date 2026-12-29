@@ -134,3 +134,29 @@ slot, including skipped rows. Use the actual PID and a fresh destination.
 Require a single returned match with the same offset, type and value.
 Selection does not establish authority. Never pass an address or ordinal to
 write or restore. Follow the [live checks](sources.md) on the new session.
+
+## Propagation test (1.2+)
+
+Only for an explicitly authorized experiment in a trusted offline game. Get
+approval for the exact target, expected value, replacement and monitoring
+window. A request to inspect or distinguish candidates alone permits no edit.
+Use a private directory. Checkpoint 2–16 non-overlapping numeric candidates
+with the same value. Review the slot and create a single unchanged fork as
+above. In this example trial is candidate 2 of hp slot 1.
+
+```sh
+yen write --game Game.exe --pid 123 --session trial --expect 75 --value 90 --peers hp --peer-slot 1 --dry-run --json
+```
+
+Require verified=false, propagation.outcome=preview, target=2 and the expected
+count. Recheck the fork's address and value. Stop if any detail differs.
+Only with explicit permission, replace --dry-run with
+`--authorize-propagation --verify-for 2000 --interval 20`. Execute once.
+Peers include the target. Only the fork is written. Keep the fork unchanged
+for a separately authorized restore. Never rotate through targets on failure.
+
+Require verified=true for immediate read-back. Inspect propagation.outcome
+before interpreting rows. Report non-target ordinals with first_ms and
+whether matched_last is true. Missing first_ms means no match was observed.
+Report incomplete windows as inconclusive. A match does not prove direction,
+authority, thread ownership or persistence. Never retry or undo automatically.

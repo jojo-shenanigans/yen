@@ -23,6 +23,16 @@ else:
     validator = jsonschema.Draft202012Validator(schema)
     for command in schema["properties"]["command"]["enum"]:
         assert not validator.is_valid(dict(schema_version=1, command=command, ok=True, result={}))
+    report = dict(target=1, count=2, outcome="complete", samples=2, gaps=0, elapsed_ms=50,
+                  rows=[dict(candidate=1, first_ms=0, matched_last=True),
+                        dict(candidate=2, matched_last=False)])
+    result = dict(pid=1, type="f64", original="1", value="2", verified=True, propagation=report)
+    probe = dict(schema_version=1, command="write", ok=True, result=result)
+    validator.validate(probe)
+    for bad in (dict(report, gaps=1), dict(report, target=0), dict(report, rows=[]),
+                dict(report, outcome="preview"), dict(report, error_code="STALE_SOURCE")):
+        assert not validator.is_valid(dict(probe, result=dict(result, propagation=bad)))
+    assert not validator.is_valid(dict(probe, command="restore"))
     guarded = dict(session="filtered", type="i32", total_matches=1, guarded=True)
     for invalid in (dict(guarded, type="i64"), dict(guarded, total_matches=2), dict(guarded, guarded=False)):
         assert not validator.is_valid(dict(schema_version=1, command="context", ok=True, result=invalid))
@@ -132,6 +142,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert disguised.read_bytes() == b'write --value 42'
     assert not Path(directory, 'injected').exists()
     disguised.unlink()
+    for flags in ('--peers pair', '--peer-slot 1', '--authorize-propagation',
+                  '--peers pair --peer-slot 1 --authorize-propagation --verify-for 100'):
+        run('write --input initial.bin --output unintended.bin --type i32 --offset 256 '
+            '--expect 100 --value 101 ' + flags, 2)
+    assert not Path(directory, 'unintended.bin').exists()
     run('bad', 2)
     run('read --bad', 2)
     run('read --input missing', 3)
