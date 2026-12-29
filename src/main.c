@@ -24,6 +24,14 @@
 #else
 #define ARCH "x86_64"
 #endif
+/* Some MinGW GCC versions check formats against MSVCRT even with ANSI stdio. */
+#if defined(__MINGW64__) && defined(_WIN64)
+_Static_assert(_Generic((size_t)0, uint64_t: 1, default: 0), "Expected 64-bit MinGW size_t");
+#define YEN_PRI_SIZE PRIu64
+#else
+#define YEN_PRI_SIZE "zu"
+#endif
+
 enum { PAGE_MAX = 1000 };
 typedef struct {
     const char *name, *options;
@@ -31,25 +39,44 @@ typedef struct {
 #define INPUT " input source pid base length "
 #define TYPE " type endian width "
 #define RANGE " start end align limit skip timeout "
+#define SESSION_COMMANDS " show delete list checkpoint fork history health diff "
 #define SESSION_OPTS " session dir "
 #define FILTER " op value high tolerance unknown changed unchanged increased decreased "
 static const Command commands[] = {
     {"help", " "},
     {"version", " "},
-    {"doctor", " dir "},
+    {"doctor", " dir no-path "},
     {"capabilities", " "},
     {"inspect", INPUT},
     {"read", INPUT TYPE " offset "},
-    {"write", SESSION_OPTS " game pid source input output expect value offset dry-run " TYPE},
-    {"restore", SESSION_OPTS " game pid source input original output offset expect dry-run " TYPE},
+    {"write", SESSION_OPTS " game pid source input output expect value offset dry-run verify-for "
+                           "interval peers peer-slot authorize-propagation " TYPE},
+    {"restore", SESSION_OPTS
+     " game pid source input original output offset expect dry-run verify-for interval " TYPE},
     {"snapshot", INPUT " output "},
+    {"baseline", SESSION_OPTS " game " INPUT " candidates timeout "},
+    {"record", SESSION_OPTS " game " INPUT " event amount timeout "},
+    {"discover", SESSION_OPTS " balance candidates pairs timeout "},
+    {"relate", SESSION_OPTS " balance earned spent candidates timeout "},
+    {"suggest", SESSION_OPTS " timeout "},
+    {"groups", SESSION_OPTS " timeout "},
+    {"forget", SESSION_OPTS},
+    {"context", SESSION_OPTS " game pid as relative value "},
     {"scan", " game " INPUT TYPE RANGE FILTER SESSION_OPTS},
     {"aob", INPUT RANGE " pattern max-pattern "},
     {"compare", INPUT TYPE RANGE FILTER " previous "},
     {"refine", " game " INPUT FILTER SESSION_OPTS " limit skip timeout "},
-    {"matches", SESSION_OPTS " limit skip "},
+    {"wait",
+     SESSION_OPTS " game pid timeout interval changed increased decreased value stable-for "},
+    {"watch", SESSION_OPTS " game pid duration interval "},
+    {"matches", SESSION_OPTS " limit skip slot "},
     {"show", SESSION_OPTS},
-    {"delete", SESSION_OPTS},
+    {"fork", SESSION_OPTS " slot as candidate game " INPUT FILTER " limit skip timeout "},
+    {"history", SESSION_OPTS " limit skip "},
+    {"health", SESSION_OPTS " game " INPUT " timeout "},
+    {"diff", SESSION_OPTS " slot to limit skip "},
+    {"checkpoint", SESSION_OPTS " slot event "},
+    {"delete", SESSION_OPTS " slot "},
     {"list", " dir "}};
 static const char *const errors[] = {"OK",
                                      "IO_ERROR",
@@ -83,8 +110,8 @@ static const char *const advice[] = {
     "Check data representation or rebuild the session.",
     "Reduce the input, pattern or candidate range.",
     "Start a new scan for this source.",
-    "Discard partial output and retry.",
-    "Recheck the target before retrying.",
+    "Check for partial effects. Do not retry automatically.",
+    "Verification failed. Inspect the target without repeating the edit.",
     "Select a single game instance by PID and refine to one candidate."};
 typedef struct {
     const Command *cmd;
@@ -123,7 +150,7 @@ static int parse(Args *a, int argc, char **argv) {
         name = "help";
     if (equal(name, "--version"))
         name = "version";
-    if (session != includes(" show delete list ", name))
+    if (session != includes(SESSION_COMMANDS, name))
         return ARGS;
     for (size_t j = 0; j < sizeof commands / sizeof *commands; j++)
         if (equal(name, commands[j].name))
@@ -148,7 +175,9 @@ static int parse(Args *a, int argc, char **argv) {
         if (!includes(a->cmd->options, k) || get(a, k) || a->count >= 40)
             return ARGS;
         const char *v = "1";
-        if (!includes(" dry-run unknown changed unchanged increased decreased ", k)) {
+        if (!includes(" no-path dry-run authorize-propagation unknown changed unchanged increased "
+                      "decreased ",
+                      k)) {
             if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2))
                 return ARGS;
             v = argv[i];
@@ -176,13 +205,12 @@ static void capabilities(const Args *a, const char *dir) {
         ",\"restriction\":\"Only unique numeric game sessions can be edited. Known ranges are read-"
         "only\"}],\"limits\":{\"game_candidates\":%d,\"input\":%d,\"runtime\":%d,\"session_"
         "values\":%d,\"limit\":%d,"
-        "\"pattern\":%d},\"aob\":[\"DE\",\"??\",\"D?\",\"?E\"],\"session_versions\":[1,2],"
+        "\"pattern\":%d},\"aob\":[\"DE\",\"??\",\"D?\",\"?E\"],\"session_versions\":[1,2,3,4],"
         "\"commands\":[",
         GAME_MAX, YEN_MAX, MAX_LIVE, MAX_STATE, PAGE_MAX, YEN_PATTERN);
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++)
         printf("%s\"%s%s\"", i ? "," : "",
-               includes(" show delete list ", commands[i].name) ? "session " : "",
-               commands[i].name);
+               includes(SESSION_COMMANDS, commands[i].name) ? "session " : "", commands[i].name);
     printf("],\"types\":[");
     for (int i = 0; i < 12; i++)
         printf("%s\"%s\"", i ? "," : "", yen_types[i].name);
@@ -191,7 +219,7 @@ static void capabilities(const Args *a, const char *dir) {
         printf("%s\"%s\"", i ? "," : "", yen_ops[i]);
     printf("]");
     if (equal(a->cmd->name, "doctor"))
-        yen_doctor(dir);
+        yen_doctor(dir, get(a, "no-path") != NULL);
 }
 typedef struct {
     size_t offset;
@@ -238,7 +266,121 @@ static void page(const Work *w, size_t total) {
                (uint64_t)w->rows[i].offset, w->rows[i].text);
     printf("]");
 }
-static int acquire(const Args *a, Source *s, const Identity *expected) {
+static int read_slot(char path[1050], const char *dir, const char *name, size_t slot, State *state,
+                     Checkpoint *cp) {
+    snprintf(path, 1050, "%s/yen-%s.%" YEN_PRI_SIZE ".yen", dir, name, slot);
+    int e = yen_load_checkpoint(path, state, cp);
+    if (!e && (cp->slot != slot || !equal(cp->session, name)))
+        return CORRUPT;
+    return e;
+}
+static void saved(const Header *h, const char *value) {
+    uint64_t now_sec = (uint64_t)time(NULL);
+    printf("\"evidence\":\"saved\",\"type\":\"%s\",\"total_matches\":%" PRIu64
+           ",\"updated\":%" PRIu64 ",\"age_seconds\":%" PRIu64,
+           yen_types[h->type].name, h->count, h->updated,
+           now_sec > h->updated ? now_sec - h->updated : 0);
+    if (h->count == 1)
+        printf(",\"saved_value\":\"%s\"", value);
+}
+static int health(const Args *a, Work *w, bool checked) {
+    char value[YEN_TEXT] = {0}, current[YEN_TEXT] = {0};
+    if ((w->old.set.count == 1 && !yen_format(&w->q, w->old.set.values, value)) ||
+        (checked && w->next.set.count == 1 && !yen_format(&w->q, w->next.set.values, current)))
+        return CORRUPT;
+    if (!a->quiet) {
+        saved(&w->old.h, value);
+        if (!checked)
+            printf(",\"eligible_candidates\":null");
+        else {
+            printf(",\"checked_source\":\"%s\",\"eligible_candidates\":%" YEN_PRI_SIZE,
+                   w->old.h.id.pid ? "live" : "file", w->next.set.count);
+            if (w->next.set.count == 1)
+                printf(",\"current_value\":\"%s\"", current);
+        }
+    }
+    return OK;
+}
+static int history(const Args *a, Work *w, const char *dir, const char *name) {
+    struct {
+        Checkpoint cp;
+        Header h;
+        char value[YEN_TEXT];
+    } entries[CHECKPOINT_SLOTS] = {0};
+    size_t n = 0;
+    for (size_t i = 1; i <= CHECKPOINT_SLOTS; i++) {
+        State s = {0};
+        char path[1050];
+        int e = read_slot(path, dir, name, i, &s, &entries[n].cp);
+        if (e == UNAVAILABLE)
+            continue;
+        if (!e) {
+            entries[n].h = s.h;
+            Query q = {.type = yen_types + s.h.type, .big = s.h.big != 0, .width = s.h.width};
+            if (s.set.count == 1 && !yen_format(&q, s.set.values, entries[n].value))
+                e = CORRUPT;
+        }
+        free(s.set.bits);
+        free(s.set.values);
+        if (e)
+            return e;
+        n++;
+    }
+    int e = health(a, w, false);
+    if (e || a->quiet)
+        return e;
+    size_t count = w->skip < n ? n - w->skip : 0;
+    if (count > w->limit)
+        count = w->limit;
+    printf(",\"total_checkpoints\":%" YEN_PRI_SIZE ",\"returned_checkpoints\":%" YEN_PRI_SIZE
+           ",\"history\":[",
+           n, count);
+    for (size_t i = 0; i < count; i++) {
+        size_t j = w->skip + i;
+        Checkpoint *cp = &entries[j].cp;
+        printf("%s{\"slot\":%" PRIu64 ",", i ? "," : "", cp->slot);
+        if (*cp->event)
+            printf("\"reported_event\":\"%s\",", cp->event);
+        saved(&entries[j].h, entries[j].value);
+        printf("}");
+    }
+    printf("]");
+    return OK;
+}
+static int diff(const Args *a, Work *w, const char *dir, const char *name, size_t slot) {
+    size_t to;
+    if (!number(a, "to", 0, CHECKPOINT_SLOTS, &to) || to == slot || (get(a, "to") && !to))
+        return ARGS;
+    char path[1050];
+    Checkpoint cp;
+    snprintf(path, sizeof path, "%s/yen-%s.yen", dir, name);
+    int e = to ? read_slot(path, dir, name, to, &w->next, &cp) : yen_fetch(path, &w->next);
+    if (e)
+        return e;
+    const Header *x = &w->old.h, *y = &w->next.h;
+    bool game = x->version >= 2;
+    uint64_t lost = yen_expired_total(y) - yen_expired_total(x);
+    if (x->created != y->created || x->updated > y->updated || game != (y->version >= 2) ||
+        x->version > y->version || x->type != y->type || x->width != y->width ||
+        x->step != y->step || x->big != y->big ||
+        (!game && (x->size != y->size || x->start != y->start || x->end != y->end)) ||
+        x->id.pid != y->id.pid || x->id.birth != y->id.birth || x->id.base != y->id.base ||
+        x->id.length != y->id.length || x->count < y->count || lost > x->count - y->count)
+        return STALE;
+    w->q.op = CHANGED;
+    if (!yen_diff(&w->q, game, &w->old.set, &w->next.set, collect, w))
+        return STALE;
+    if (!a->quiet) {
+        printf("\"evidence\":\"saved\",\"changed\":%" YEN_PRI_SIZE ",\"unchanged\":%" PRIu64
+               ",\"filtered\":%" PRIu64 ",\"expired\":%" PRIu64 ",",
+               w->seen, y->count - w->seen, x->count - y->count - lost, lost);
+        if (game)
+            printf("\"addressing\":\"absolute\",");
+        page(w, w->seen);
+    }
+    return OK;
+}
+static int acquire(const Args *a, Source *s, const Identity *expected, size_t limit) {
     const char *source = get(a, "source");
     if (equal(source, "runtime")) {
         if (get(a, "input") || !yen_number(get(a, "pid"), &s->id.pid) ||
@@ -255,7 +397,7 @@ static int acquire(const Args *a, Source *s, const Identity *expected) {
         return ARGS;
     if (expected && expected->pid)
         return STALE;
-    return yen_load(get(a, "input"), s);
+    return yen_load(get(a, "input"), s, limit);
 }
 static int type_options(const Args *a, Query *q) {
     for (int i = 0; i < 12; i++)
@@ -303,7 +445,7 @@ static int edit(const Args *a, Work *w) {
         if (restore) {
             if (!get(a, "original"))
                 return ARGS;
-            int e = yen_load(get(a, "original"), &w->previous);
+            int e = yen_load(get(a, "original"), &w->previous, YEN_MAX);
             if (e)
                 return e;
             const byte *orig = w->previous.data;
@@ -343,7 +485,10 @@ static int filter(const Args *a, Query *q, bool prior) {
             op = yen_ops[i];
         }
     if (!op)
-        op = value ? "eq" : prior ? "changed" : "";
+        op = value                                             ? "eq"
+             : (get(a, "as") || equal(a->cmd->name, "health")) ? "unknown"
+             : prior                                           ? "changed"
+                                                               : "";
     int index = 0;
     while (index < OP_COUNT && !equal(op, yen_ops[index]))
         index++;
@@ -383,6 +528,469 @@ static bool expired(void *ctx) {
     Work *w = ctx;
     return w->timeout && now() - w->start >= (double)w->timeout;
 }
+// Behavioral evidence lives outside the editable session namespace.
+static void behavior_path(char path[1050], const char *dir, const char *name, size_t slot) {
+    snprintf(path, 1050, "%s/yen-%s.b%" YEN_PRI_SIZE ".yen", dir, name, slot);
+}
+static int load_frame(const char *path, const char *name, size_t slot, State *state,
+                      Checkpoint *cp) {
+    int e = yen_load_checkpoint(path, state, cp);
+    if (e)
+        return e;
+    const Header *h = &state->h;
+    if (h->version == 4 || cp->slot != slot || !equal(cp->session, name) || h->type != 4 ||
+        h->big || h->step != 4 || h->start || h->op != ANY ||
+        (h->version == 1 && (h->size > MAX_LIVE || h->end != 4 * h->count)) ||
+        (slot == 1 && !equal(cp->event, "baseline") && !equal(cp->event, "partial")))
+        return CORRUPT;
+    return OK;
+}
+static int capture(const Args *a, Work *w, const State *prior, size_t limit) {
+    Query q = {.type = yen_types + 4, .width = 4, .step = 4, .op = ANY, .cancel = expired};
+    State *next = &w->next;
+    const char *game = get(a, "game");
+    if (game) {
+        uint64_t pid = 0;
+        if (get(a, "input") || get(a, "base") || get(a, "length") || get(a, "source") ||
+            (get(a, "pid") && (!yen_number(get(a, "pid"), &pid) || !pid)))
+            return ARGS;
+        if (prior && prior->h.version == 1)
+            return STALE;
+        next->candidate_limit = limit;
+        return yen_game(game, pid, &q, prior, next, w);
+    }
+    if (prior && prior->h.version != 1)
+        return STALE;
+    Source *s = &w->src;
+    int e = acquire(a, s, prior ? &prior->h.id : NULL, MAX_LIVE);
+    if (e)
+        return e;
+    if (prior && prior->h.size != s->size)
+        return STALE;
+    q.end = prior ? prior->h.end : (s->size / 4 < limit ? s->size / 4 : limit) * 4;
+    next->set.bits = calloc(1, (s->size + 7) / 8 + 1);
+    next->set.values = malloc(q.end + 1);
+    if (!next->set.bits || !next->set.values)
+        return LIMIT;
+    if (!yen_scan(&q, (Buffer){s->data, s->size}, NULL, &next->set, NULL, w))
+        return TIMEOUT;
+    uint64_t stamp = (uint64_t)time(NULL);
+    next->h = (Header){1,
+                       prior ? prior->h.created : stamp,
+                       stamp,
+                       0,
+                       s->size,
+                       4,
+                       4,
+                       0,
+                       q.end,
+                       4,
+                       0,
+                       ANY,
+                       next->set.count,
+                       s->id};
+    return OK;
+}
+static void coverage(const State *s, const Checkpoint *cp) {
+    bool partial = equal(cp->event, "partial");
+    printf("\"coverage\":\"%s\",\"retained\":%" YEN_PRI_SIZE ",\"excluded\":",
+           partial ? "partial" : "complete", s->set.count);
+    if (partial && s->h.version >= 2)
+        printf("null");
+    else
+        printf("%" PRIu64, s->h.version == 1 ? s->h.size / 4 - s->h.count : 0);
+}
+static int baseline(const Args *a, Work *w, const char *dir, const char *name) {
+    char path[1050];
+    behavior_path(path, dir, name, 1);
+    Checkpoint cp = {.slot = 1};
+    if (!get(a, "game") && !get(a, "input") && !get(a, "source")) {
+        if (get(a, "pid") || get(a, "base") || get(a, "length") || get(a, "candidates") ||
+            get(a, "timeout"))
+            return ARGS;
+        int e = load_frame(path, name, 1, &w->old, &cp);
+        if (e == UNAVAILABLE) {
+            if (!a->quiet)
+                printf("\"coverage\":\"missing\",\"retained\":0,\"excluded\":null");
+            return OK;
+        }
+        if (!e && !a->quiet)
+            coverage(&w->old, &cp);
+        return e;
+    }
+    size_t limit;
+    if (!number(a, "candidates", CHECKPOINT_COUNT, CHECKPOINT_COUNT, &limit) || !limit ||
+        !number(a, "timeout", 5000, 60000, &w->timeout) || !w->timeout)
+        return ARGS;
+    int e = capture(a, w, NULL, limit);
+    if (e)
+        return e;
+    State *s = &w->next;
+    if (!s->set.count)
+        return INCOMPLETE;
+    bool partial = s->h.version == 1 ? s->h.size / 4 > s->set.count : s->set.count == limit;
+    strcpy(cp.session, name);
+    strcpy(cp.event, partial ? "partial" : "baseline");
+    if (expired(w))
+        return TIMEOUT;
+    e = yen_checkpoint(path, s, &cp);
+    if (!e && !a->quiet)
+        coverage(s, &cp);
+    return e;
+}
+static const char *const actions[] = {"baseline", "earn", "spend", "idle", "unknown"};
+static bool parse_event(const char *label, Event *event) {
+    for (int i = EARN; i <= UNKNOWN; i++) {
+        size_t len = strlen(actions[i]);
+        if (strncmp(label, actions[i], len))
+            continue;
+        event->action = (enum action)i;
+        if (!label[len])
+            return true;
+        uint64_t amount;
+        if (label[len] != '_' || i == IDLE || !yen_number(label + len + 1, &amount) || !amount ||
+            amount > UINT32_MAX)
+            return false;
+        event->amount = (uint32_t)amount;
+        return true;
+    }
+    return false;
+}
+typedef struct {
+    State frames[FRAME_LIMIT];
+    Checkpoint base;
+    Behavior behavior;
+    size_t count;
+} Trace;
+
+static int read_trace(Trace *trace, const char *dir, const char *name, Work *w) {
+    for (size_t i = 0; i < FRAME_LIMIT; i++) {
+        char path[1050];
+        behavior_path(path, dir, name, i + 1);
+        State *s = &trace->frames[i];
+        Checkpoint cp;
+        int e = load_frame(path, name, i + 1, s, &cp);
+        if (e == UNAVAILABLE)
+            continue;
+        if (e)
+            return e;
+        if (trace->count != i)
+            return INCOMPLETE;
+        if (expired(w))
+            return TIMEOUT;
+        trace->count++;
+        if (!i) {
+            trace->base = cp;
+            continue;
+        }
+        if (!parse_event(cp.event, &trace->behavior.events[i]))
+            return CORRUPT;
+        const State *prev = &trace->frames[i - 1];
+        const Header *x = &prev->h, *y = &s->h;
+        if (x->version != y->version || x->created != y->created || x->id.pid != y->id.pid ||
+            x->id.birth != y->id.birth || x->id.base != y->id.base || x->id.length != y->id.length)
+            return STALE;
+        if (x->version == 1) {
+            if (x->size != y->size || x->end != y->end)
+                return STALE;
+        } else {
+            Query q = {
+                .type = yen_types + 4, .width = 4, .step = 4, .end = x->count, .op = CHANGED};
+            if (!yen_diff(&q, true, &prev->set, &s->set, NULL, NULL))
+                return STALE;
+        }
+    }
+    return OK;
+}
+static int record(const Args *a, Work *w, const char *dir, const char *name, const Trace *trace) {
+    const char *event = get(a, "event");
+    size_t amount;
+    if (!event || !includes(" earn spend idle unknown ", event) ||
+        !number(a, "amount", 0, UINT32_MAX, &amount) ||
+        (get(a, "amount") && (!amount || equal(event, "idle"))))
+        return ARGS;
+    if (!trace->count)
+        return SESSION;
+    if (trace->count == FRAME_LIMIT)
+        return LIMIT;
+    const State *last = &trace->frames[trace->count - 1];
+    int e = capture(a, w, last, 0);
+    if (e)
+        return e;
+    Checkpoint cp = {.slot = trace->count + 1};
+    strcpy(cp.session, name);
+    if (amount)
+        snprintf(cp.event, sizeof cp.event, "%s_%" YEN_PRI_SIZE, event, amount);
+    else
+        strcpy(cp.event, event);
+    char path[1050];
+    behavior_path(path, dir, name, trace->count + 1);
+    if (expired(w))
+        return TIMEOUT;
+    e = yen_checkpoint(path, &w->next, &cp);
+    if (!e && !a->quiet)
+        printf("\"frame\":%" YEN_PRI_SIZE ",\"retained\":%" YEN_PRI_SIZE
+               ",\"expired\":%" YEN_PRI_SIZE,
+               trace->count + 1, w->next.set.count, w->next.invalidated_candidates);
+    return e;
+}
+static void suggest(const Trace *trace) {
+    const Behavior *b = &trace->behavior;
+    bool earned = false, spent = false, idle = false;
+    for (size_t i = 1; i < trace->count; i++) {
+        enum action action = b->events[i].action;
+        earned |= action == EARN;
+        spent |= action == SPEND;
+        idle |= action == IDLE;
+    }
+    size_t tied =
+        b->counts[SYNCHRONIZED] > b->counts[INVERSE] ? b->counts[SYNCHRONIZED] : b->counts[INVERSE];
+    const char *next = "evidence_gap", *reason;
+    if (!trace->count)
+        reason = "missing_baseline";
+    else if (trace->count == FRAME_LIMIT)
+        reason = "retention_limit";
+    else if (tied < 2)
+        reason = "no_actionable_tie";
+    else if (earned != spent) {
+        next = earned ? "spend" : "earn";
+        reason = "independent_change";
+    } else if (!idle) {
+        next = "idle";
+        reason = "check_drift";
+    } else
+        reason = "indistinguishable";
+    printf(",\"next\":\"%s\",\"reason\":\"%s\"", next, reason);
+}
+static int summarize(const Args *a, Trace *trace, Work *w) {
+    size_t n = trace->count;
+    const Candidates *frames[FRAME_LIMIT];
+    for (size_t i = 0; i < n; i++)
+        frames[i] = &trace->frames[i].set;
+    Behavior *b = &trace->behavior;
+    if (n >= 2 && !yen_group(frames, n, trace->frames[0].h.version >= 2, b))
+        return STALE;
+    if (expired(w))
+        return TIMEOUT;
+    if (a->quiet)
+        return OK;
+    if (n)
+        coverage(&trace->frames[0], &trace->base);
+    else
+        printf("\"coverage\":\"missing\",\"retained\":0,\"excluded\":null");
+    if (equal(a->cmd->name, "suggest")) {
+        suggest(trace);
+        return OK;
+    }
+    printf(",\"expired\":%" YEN_PRI_SIZE ",\"groups\":{",
+           n ? frames[0]->count - frames[n - 1]->count : 0);
+    const char *const labels[] = {"stable",  "increasing",   "decreasing",
+                                  "inverse", "synchronized", "mixed"};
+    for (size_t i = 0; i < BEHAVIOR_COUNT; i++)
+        printf("%s\"%s\":%" YEN_PRI_SIZE, i ? "," : "", labels[i], b->counts[i]);
+    printf("},\"events\":[");
+    for (size_t i = 1; i < n; i++) {
+        const Event *ev = &b->events[i];
+        printf("%s{\"reported\":\"%s\"", i == 1 ? "" : ",", actions[ev->action]);
+        if (ev->amount)
+            printf(",\"amount\":%" PRIu32, ev->amount);
+        printf(",\"up\":%" YEN_PRI_SIZE ",\"down\":%" YEN_PRI_SIZE ",\"support\":%" YEN_PRI_SIZE
+               ",\"inverse\":%" YEN_PRI_SIZE ",\"contradictions\":%" YEN_PRI_SIZE "}",
+               ev->up, ev->down, ev->support, ev->inverse, ev->contradictions);
+    }
+    printf("]");
+    return OK;
+}
+static void print_check(Check check, size_t n, const char *uniqueness) {
+    const char *labels[] = {"inconclusive", "consistent", "contradicted", "overflow"};
+    printf("\"verdict\":\"%s\",\"fit_frames\":%" YEN_PRI_SIZE ",\"holdout\":%" YEN_PRI_SIZE
+           ",\"uniqueness\":\"%s\"",
+           labels[check.verdict], n - 1, n, uniqueness);
+    if (check.frame)
+        printf(",\"first_issue\":%" YEN_PRI_SIZE, check.frame);
+}
+static int missing_operand(const Args *a, const Trace *trace, Work *w,
+                           const Candidates *const *frames, const Series *balance,
+                           const Series *known, size_t known_id, bool missing_earned) {
+    size_t n = trace->count, budget;
+    if (!number(a, "candidates", CHECKPOINT_COUNT, CHECKPOINT_COUNT, &budget) || !budget)
+        return ARGS;
+    Series expected;
+    Check check =
+        yen_expected(trace->behavior.events, n, balance, known, missing_earned, &expected);
+    if (check.verdict != CONSISTENT) {
+        if (!a->quiet)
+            print_check(check, n, "untested");
+        return OK;
+    }
+    bool game = trace->frames[0].h.version >= 2;
+    size_t ids[EXPLANATION_LIMIT], survivors = 0, failed = 0;
+    size_t count = frames[0]->count < budget ? frames[0]->count : budget;
+    for (size_t id = 1; id <= count; id++) {
+        if (id % 128 == 0 && expired(w))
+            return TIMEOUT;
+        Series candidate;
+        if (id == known_id || !yen_series(frames, n, game, id, &candidate))
+            continue;
+        Check fit =
+            yen_relation(trace->behavior.events, n, balance, missing_earned ? &candidate : known,
+                         missing_earned ? known : &candidate);
+        if (fit.verdict != CONSISTENT) {
+            if (fit.frame == n)
+                failed++;
+            continue;
+        }
+        if (survivors < EXPLANATION_LIMIT)
+            ids[survivors] = id;
+        survivors++;
+    }
+    if (expired(w))
+        return TIMEOUT;
+    if (a->quiet)
+        return OK;
+    size_t lost = frames[0]->count - frames[n - 1]->count;
+    bool truncated = count < frames[0]->count;
+    bool incomplete = truncated || lost || equal(trace->base.event, "partial");
+    if (!survivors || incomplete)
+        check.verdict = UNRESOLVED;
+    print_check(check, n,
+                survivors > 1              ? "tied"
+                : incomplete || !survivors ? "unknown"
+                                           : "within_capture");
+    printf(",");
+    coverage(&trace->frames[0], &trace->base);
+    printf(",\"expired\":%" YEN_PRI_SIZE ",\"truncated\":%s,\"examined\":%" YEN_PRI_SIZE
+           ",\"missing\":\"%s\",\"computed\":[",
+           lost, truncated ? "true" : "false", count, missing_earned ? "earned" : "spent");
+    for (size_t i = 0; i < n; i++)
+        printf("%s%" PRId32, i ? "," : "", expected.value[i]);
+    printf("],\"holdout_rejections\":%" YEN_PRI_SIZE ",\"survivors\":%" YEN_PRI_SIZE
+           ",\"observed_ids\":[",
+           failed, survivors);
+    for (size_t i = 0; i < survivors && i < EXPLANATION_LIMIT; i++)
+        printf("%s%" YEN_PRI_SIZE, i ? "," : "", ids[i]);
+    printf("]");
+    return OK;
+}
+static int relate(const Args *a, const Trace *trace, Work *w) {
+    size_t n = trace->count, earned_id, spent_id;
+    if (!n)
+        return SESSION;
+    Series balance, earned, spent;
+    if (!yen_balances(get(a, "balance"), n, &balance) ||
+        !number(a, "earned", 0, CHECKPOINT_COUNT, &earned_id) || (get(a, "earned") && !earned_id) ||
+        !number(a, "spent", 0, CHECKPOINT_COUNT, &spent_id) || (get(a, "spent") && !spent_id) ||
+        earned_id == spent_id || (earned_id && spent_id && get(a, "candidates")))
+        return ARGS;
+    const Candidates *frames[FRAME_LIMIT];
+    for (size_t i = 0; i < n; i++)
+        frames[i] = &trace->frames[i].set;
+    bool game = trace->frames[0].h.version >= 2;
+    if ((earned_id && !yen_series(frames, n, game, earned_id, &earned)) ||
+        (spent_id && !yen_series(frames, n, game, spent_id, &spent)))
+        return STALE;
+    if (!earned_id || !spent_id)
+        return missing_operand(a, trace, w, frames, &balance, earned_id ? &earned : &spent,
+                               earned_id ? earned_id : spent_id, !earned_id);
+    Check check = yen_relation(trace->behavior.events, n, &balance, &earned, &spent);
+    if (expired(w))
+        return TIMEOUT;
+    if (!a->quiet)
+        print_check(check, n, "untested");
+    return OK;
+}
+static int discover(const Args *a, const Trace *trace, Work *w) {
+    size_t n = trace->count, candidates, pairs;
+    Series balance = {0};
+    if (!number(a, "candidates", DISCOVERY_MAX, DISCOVERY_MAX, &candidates) || !candidates ||
+        !number(a, "pairs", 4096, DISCOVERY_MAX, &pairs) || !pairs ||
+        (n && !yen_balances(get(a, "balance"), n, &balance)))
+        return ARGS;
+    const Candidates *frames[FRAME_LIMIT] = {0};
+    for (size_t i = 0; i < n; i++)
+        frames[i] = &trace->frames[i].set;
+    Discovery result;
+    if (!yen_discover(frames, n, trace->frames[0].h.version >= 2, trace->behavior.events, &balance,
+                      candidates, pairs, expired, w, &result))
+        return LIMIT;
+    if (expired(w))
+        result.stop = DEADLINE;
+    if (a->quiet)
+        return OK;
+    size_t lost = n ? frames[0]->count - frames[n - 1]->count : 0;
+    bool complete = result.stop == SEARCH_DONE && !lost && equal(trace->base.event, "baseline");
+    const char *stops[] = {"complete", "need_events", "candidate_limit", "pair_limit", "timeout"};
+    if (n)
+        coverage(&trace->frames[0], &trace->base);
+    else
+        printf("\"coverage\":\"missing\",\"retained\":0,\"excluded\":null");
+    printf(",\"verdict\":\"%s\",\"uniqueness\":\"%s\",\"persistence\":\"unknown\",\"stop\":\"%s\","
+           "\"truncated\":%s",
+           complete && result.survivors ? "consistent" : "inconclusive",
+           result.survivors > 1           ? "tied"
+           : complete && result.survivors ? "within_capture"
+                                          : "unknown",
+           n ? stops[result.stop] : "missing_baseline",
+           result.stop >= CANDIDATE_CAP ? "true" : "false");
+    printf(",\"expired\":%" YEN_PRI_SIZE ",\"examined\":%" YEN_PRI_SIZE
+           ",\"pairs_checked\":%" YEN_PRI_SIZE ",\"holdout_rejections\":%" YEN_PRI_SIZE ","
+           "\"survivors\":%" YEN_PRI_SIZE ",\"explanations\":[",
+           lost, result.examined, result.pairs, result.rejected, result.survivors);
+    for (size_t i = 0; i < result.survivors && i < EXPLANATION_LIMIT; i++) {
+        const Explanation *e = &result.examples[i];
+        printf("%s{\"earned_id\":%" YEN_PRI_SIZE ",\"spent_id\":%" YEN_PRI_SIZE
+               ",\"earned\":%" PRId32 ",\"spent\":%" PRId32 ",\"validation_balance\":%" PRId32
+               ",\"validation_frame\":%" YEN_PRI_SIZE "}",
+               i ? "," : "", e->earned_id, e->spent_id, e->earned, e->spent, e->validation, n);
+    }
+    printf("]");
+    return OK;
+}
+static int behavior_command(const Args *a, Work *w, const char *dir, const char *name) {
+    if (!number(a, "timeout", 5000, 60000, &w->timeout) || !w->timeout)
+        return ARGS;
+    Trace trace = {0};
+    int e = read_trace(&trace, dir, name, w);
+    if (!e) {
+        const char *cmd = a->cmd->name;
+        if (equal(cmd, "discover"))
+            e = discover(a, &trace, w);
+        else if (equal(cmd, "relate"))
+            e = relate(a, &trace, w);
+        else if (equal(cmd, "record"))
+            e = record(a, w, dir, name, &trace);
+        else
+            e = summarize(a, &trace, w);
+    }
+    for (size_t i = 0; i < FRAME_LIMIT; i++) {
+        free(trace.frames[i].set.bits);
+        free(trace.frames[i].set.values);
+    }
+    return e;
+}
+static int forget(const Args *a, const char *dir, const char *name) {
+    size_t removed = 0;
+    for (size_t i = CHECKPOINT_SLOTS; i; i--) {
+        char path[1050];
+        Checkpoint cp;
+        State s = {0};
+        behavior_path(path, dir, name, i);
+        int e = load_frame(path, name, i, &s, &cp);
+        free(s.set.bits);
+        free(s.set.values);
+        if (e == UNAVAILABLE)
+            continue;
+        if (e)
+            return e;
+        e = yen_delete(path, true);
+        if (e)
+            return e;
+        removed++;
+    }
+    if (!a->quiet)
+        printf("\"removed\":%" YEN_PRI_SIZE, removed);
+    return OK;
+}
 static int search(const Args *a, Work *w, const char *path, bool refine) {
     Query *q = &w->q;
     Source *s = &w->src;
@@ -410,7 +1018,7 @@ static int search(const Args *a, Work *w, const char *path, bool refine) {
     if (compare) {
         if (!get(a, "previous") || q->op < CHANGED)
             return ARGS;
-        int e = yen_load(get(a, "previous"), &w->previous);
+        int e = yen_load(get(a, "previous"), &w->previous, YEN_MAX);
         if (e)
             return e;
         if (w->previous.size != s->size)
@@ -444,14 +1052,16 @@ static int search(const Args *a, Work *w, const char *path, bool refine) {
                              out->count, s->id};
         if (expired(w))
             return TIMEOUT;
-        int e = yen_store(path, &w->next, refine);
+        if (equal(a->cmd->name, "health"))
+            return health(a, w, true);
+        int e = yen_store(path, &w->next, refine && !get(a, "as"));
         if (e)
             return e;
     }
     if (!a->quiet) {
         page(w, out->count);
         if (path)
-            printf(",\"session\":\"%s\"", get(a, "session"));
+            printf(",\"session\":\"%s\"", get(a, "as") ? get(a, "as") : get(a, "session"));
     }
     return OK;
 }
@@ -467,6 +1077,46 @@ static int game_page(Work *w, const State *state) {
     printf(",\"pid\":%" PRIu64 ",\"addressing\":\"absolute\"", state->h.id.pid);
     return OK;
 }
+static bool window_options(const Args *a, const char *key, Observation *o) {
+    if (!number(a, key, 5000, OBSERVE_MAX_MS, &o->duration) ||
+        !number(a, "interval", 100, 1000, &o->interval) || o->interval < OBSERVE_MIN_MS ||
+        o->duration < o->interval)
+        return false;
+    return (o->duration + o->interval - 1) / o->interval < OBSERVE_MAX_SAMPLES;
+}
+
+static int observe(const Args *a, Work *w, uint64_t pid, const byte *expected, Observation *o) {
+    char before[YEN_TEXT];
+    if (w->old.set.count != 1)
+        return AMBIGUOUS;
+    if (!yen_format(&w->q, expected, before))
+        return CORRUPT;
+    int e = yen_game_observe(get(a, "game"), pid, &w->old, &w->q, expected, o);
+    if (get(a, "verify-for")) {
+        // A failed follow-up must not turn a verified edit into a retryable error.
+        putchar(',');
+        if (e)
+            o->outcome = "inconclusive";
+    } else {
+        if (e)
+            return e;
+        printf("\"pid\":%" PRIu64 ",\"type\":\"%s\",", w->old.h.id.pid, w->q.type->name);
+    }
+    printf("\"observation\":{\"outcome\":\"%s\",\"samples\":%" YEN_PRI_SIZE ","
+           "\"gaps\":%" YEN_PRI_SIZE ",\"elapsed_ms\":%" PRIu64,
+           o->outcome, o->samples, o->gaps, o->elapsed);
+    if (o->stable_for)
+        printf(",\"stable_for_ms\":%" YEN_PRI_SIZE, o->stable_for);
+    else
+        printf(",\"expected\":\"%s\"", before);
+    if (e)
+        printf(",\"error_code\":\"%s\"", errors[e]);
+    if (o->samples)
+        printf(",\"observed\":\"%s\"", o->observed);
+    putchar('}');
+    return OK;
+}
+
 static int game_command(const Args *a, Work *w, const char *path, bool refine, bool editing) {
     Query *q = &w->q;
     uint64_t pid = 0;
@@ -476,8 +1126,9 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         get(a, "offset") || (get(a, "source") && !equal(get(a, "source"), "runtime")) ||
         (get(a, "pid") && (!yen_number(get(a, "pid"), &pid) || !pid)))
         return ARGS;
-    if (editing || refine) {
-        if (w->old.h.version != 2)
+    bool watching = includes(" watch wait ", a->cmd->name);
+    if (editing || refine || watching) {
+        if (w->old.h.version < 2)
             return SESSION;
         if (get(a, "type") || get(a, "endian") || get(a, "width"))
             return ARGS;
@@ -487,16 +1138,59 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             (q->step != 1 && q->step != q->width))
             return ARGS;
     }
+    if (equal(a->cmd->name, "context")) {
+        Context guard;
+        Pattern value;
+        const char *relative = get(a, "relative");
+        uint64_t delta;
+        if (!relative || !yen_number(relative + (*relative == '-'), &delta) ||
+            delta > CONTEXT_RADIUS || !yen_parse(q->type, false, get(a, "value"), &value) ||
+            value.size != 4)
+            return ARGS;
+        guard.relative = *relative == '-' ? -(int32_t)delta : (int32_t)delta;
+        if (!yen_valid_delta(guard.relative))
+            return ARGS;
+        memcpy(&guard.expected, value.data, 4);
+        int e = yen_game_context(game, pid, &w->old, guard);
+        if (!e)
+            e = yen_store(path, &w->old, false);
+        if (!e && !a->quiet)
+            printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":1,\"guarded\":true",
+                   get(a, "as"), q->type->name);
+        return e;
+    }
+    if (refine && w->old.h.version == 4 && !equal(a->cmd->name, "health"))
+        return UNSUPPORTED;
+    if (watching) {
+        Observation window = {.waiting = equal(a->cmd->name, "wait")};
+        if (!window_options(a, window.waiting ? "timeout" : "duration", &window))
+            return ARGS;
+        if (get(a, "stable-for")) {
+            if (get(a, "value") || get(a, "changed") || get(a, "increased") ||
+                get(a, "decreased") ||
+                !number(a, "stable-for", 0, window.duration, &window.stable_for) ||
+                window.stable_for < window.interval)
+                return ARGS;
+            q->op = SAME;
+        } else if (filter(a, q, true))
+            return ARGS;
+        const byte *expected = q->op == EQ ? q->low.data : w->old.set.values;
+        return observe(a, w, pid, expected, &window);
+    }
     if (editing) {
         bool restore = equal(a->cmd->name, "restore"), dry = get(a, "dry-run") != NULL;
+        Observation window = {0};
+        if (get(a, "verify-for") && (dry || a->quiet || !window_options(a, "verify-for", &window)))
+            return ARGS;
         Pattern expected, replacement;
         if (!yen_parse(q->type, false, get(a, "expect"), &expected))
             return ARGS;
         if (w->old.set.count != 1)
             return AMBIGUOUS;
-        if (restore)
+        if (restore) {
+            replacement.size = q->width;
             memcpy(replacement.data, w->old.set.values, q->width);
-        else {
+        } else {
             if (!yen_parse(q->type, false, get(a, "value"), &replacement))
                 return ARGS;
             if (memcmp(w->old.set.values, expected.data, q->width))
@@ -505,29 +1199,104 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         char before[YEN_TEXT], after[YEN_TEXT];
         if (!yen_format(q, expected.data, before) || !yen_format(q, replacement.data, after))
             return CORRUPT;
-        int e = yen_game_edit(game, pid, &w->old, expected.data, replacement.data, dry);
-        if (e)
+        EditReceipt receipt;
+        Propagation report = {.window = window};
+        const char *peers = get(a, "peers");
+        int e;
+        if (peers) {
+            size_t slot;
+            if (!number(a, "peer-slot", 0, CHECKPOINT_SLOTS, &slot) || !slot)
+                return ARGS;
+            char group_path[1050];
+            Checkpoint cp = {0};
+            const char *dir = get(a, "dir");
+            e = read_slot(group_path, dir ? dir : ".", peers, slot, &w->next, &cp);
+            if (e)
+                return e;
+            e = yen_game_propagate(game, pid, &w->old, &w->next, &expected, &replacement, dry,
+                                   get(a, "authorize-propagation") != NULL, &receipt, &report);
+        } else
+            e = yen_game_edit(game, pid, &w->old, &expected, &replacement, dry, restore, &receipt);
+        if (e) {
+            if (receipt.attempted && !a->quiet)
+                printf("\"mutation\":\"uncertain\",\"requested_bytes\":%" YEN_PRI_SIZE
+                       ",\"bytes_reported\":%" YEN_PRI_SIZE,
+                       q->width, receipt.reported);
             return e;
+        }
         if (!a->quiet)
             printf("\"pid\":%" PRIu64
                    ",\"type\":\"%s\",\"original\":\"%s\",\"value\":\"%s\",\"verified\":%s",
                    w->old.h.id.pid, q->type->name, before, after, dry ? "false" : "true");
+        if (peers) {
+            const Observation *o = &report.window;
+            printf(",\"propagation\":{\"target\":%" YEN_PRI_SIZE ",\"count\":%" YEN_PRI_SIZE
+                   ",\"outcome\":\"%s\","
+                   "\"samples\":%" YEN_PRI_SIZE ",\"gaps\":%" YEN_PRI_SIZE
+                   ",\"elapsed_ms\":%" PRIu64,
+                   report.target, w->next.set.count, dry ? "preview" : o->outcome, o->samples,
+                   o->gaps, o->elapsed);
+            if (report.error)
+                printf(",\"error_code\":\"%s\"", errors[report.error]);
+            printf(",\"rows\":[");
+            for (size_t i = 0; o->samples && i < w->next.set.count; i++) {
+                printf("%s{\"candidate\":%" YEN_PRI_SIZE ",\"matched_last\":%s", i ? "," : "",
+                       i + 1, report.last[i] ? "true" : "false");
+                if (report.seen[i])
+                    printf(",\"first_ms\":%" PRIu64, report.first_ms[i]);
+                putchar('}');
+            }
+            printf("]}");
+            return OK;
+        }
+        if (window.duration) {
+            q->op = CHANGED;
+            return observe(a, w, pid, replacement.data, &window);
+        }
         return OK;
     }
     if (filter(a, q, refine) || !number(a, "timeout", 0, 86400000, &w->timeout))
         return ARGS;
     if (w->timeout)
         q->cancel = expired;
-    int e = yen_game(game, pid, q, refine ? &w->old : NULL, &w->next, w);
+    State selected;
+    const State *prior = refine ? &w->old : NULL;
+    size_t ordinal = 0;
+    if (get(a, "candidate")) {
+        if (!prior || !pid || !get(a, "unchanged") || q->op != SAME || w->skip || !w->limit ||
+            !number(a, "candidate", 0, prior->set.count, &ordinal) || !ordinal)
+            return ARGS;
+        // Borrow one checkpoint row without changing ownership or the saved restore point.
+        selected = *prior;
+        selected.set.bits += (ordinal - 1) * sizeof(Location);
+        selected.set.values += (ordinal - 1) * q->width;
+        selected.set.count = selected.h.count = 1;
+        prior = &selected;
+    }
+    int e = yen_game(game, pid, q, prior, &w->next, w);
     if (e)
         return e;
     if (expired(w))
         return TIMEOUT;
-    e = yen_store(path, &w->next, refine);
+    if (ordinal) {
+        if (w->next.invalidated_candidates)
+            return STALE;
+        if (w->next.set.count != 1 || memcmp(prior->set.values, w->next.set.values, q->width))
+            return MISMATCH;
+    }
+    if (get(a, "as") && w->old.set.count && w->next.invalidated_candidates == w->old.set.count)
+        return STALE;
+    if (equal(a->cmd->name, "health"))
+        return health(a, w, true);
+    e = yen_store(path, &w->next, refine && !get(a, "as"));
     if (e || a->quiet)
         return e;
     if (refine)
         printf("\"invalidated_candidates\":%" PRIu64 ",", (uint64_t)w->next.invalidated_candidates);
+    if (get(a, "as"))
+        printf("\"session\":\"%s\",", get(a, "as"));
+    if (ordinal)
+        printf("\"candidate\":%" YEN_PRI_SIZE ",", ordinal);
     return game_page(w, &w->next);
 }
 
@@ -556,11 +1325,11 @@ static int run(const Args *a, Work *w) {
                 puts("yen " YEN_VERSION " | use yen COMMAND --help for options");
                 for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
                     printf("  %s%s\n",
-                           includes(" list show delete ", commands[i].name) ? "session " : "",
+                           includes(SESSION_COMMANDS, commands[i].name) ? "session " : "",
                            commands[i].name);
             } else {
                 printf("yen %s%s [--json | --quiet]\nOptions:",
-                       includes(" list show delete ", cmd) ? "session " : "", cmd);
+                       includes(SESSION_COMMANDS, cmd) ? "session " : "", cmd);
                 const char *option = a->cmd->options;
                 while (*option) {
                     option += strspn(option, " ");
@@ -574,7 +1343,7 @@ static int run(const Args *a, Work *w) {
         }
         if (!a->quiet) {
             printf("\"usage\":\"yen %s%s [--json | --quiet] %s\"",
-                   includes(" list show delete ", cmd) ? "session " : "", cmd, a->cmd->options);
+                   includes(SESSION_COMMANDS, cmd) ? "session " : "", cmd, a->cmd->options);
             if (equal(cmd, "help")) {
                 printf(",");
                 capabilities(a, dir);
@@ -596,12 +1365,48 @@ static int run(const Args *a, Work *w) {
     }
     if (equal(cmd, "list"))
         return yen_list(dir, a->quiet);
-    bool refine = equal(cmd, "refine"), matches = equal(cmd, "matches"), show = equal(cmd, "show"),
-         del = equal(cmd, "delete");
+    if (includes(" baseline forget record groups suggest relate discover ", cmd)) {
+        if (!name || !yen_name(name))
+            return ARGS;
+        if (includes(" record groups suggest relate discover ", cmd))
+            return behavior_command(a, w, dir, name);
+        return equal(cmd, "forget") ? forget(a, dir, name) : baseline(a, w, dir, name);
+    }
+    if (get(a, "candidate") && !get(a, "game"))
+        return ARGS;
+    const char *branch = get(a, "as");
+    if (equal(cmd, "context") &&
+        (!branch || !yen_name(branch) || equal(name, branch) || !get(a, "game")))
+        return ARGS;
+    if (equal(cmd, "fork") &&
+        (!branch || !yen_name(branch) || equal(name, branch) || !get(a, "slot")))
+        return ARGS;
+    bool checking = equal(cmd, "health"), comparing = equal(cmd, "diff");
+    bool refine = checking || branch || equal(cmd, "refine"), matches = equal(cmd, "matches"),
+         show = equal(cmd, "show"), del = equal(cmd, "delete");
+    if (get(a, "peers") || get(a, "peer-slot") || get(a, "authorize-propagation")) {
+        if (!get(a, "game") || !get(a, "pid") || !get(a, "peers") || !yen_name(get(a, "peers")) ||
+            !get(a, "peer-slot") || a->quiet ||
+            (!!get(a, "dry-run") == !!get(a, "authorize-propagation")) ||
+            (!get(a, "dry-run") && !get(a, "verify-for")))
+            return ARGS;
+    }
     bool editing = equal(cmd, "write") || equal(cmd, "restore");
+    if (editing && ((get(a, "interval") && !get(a, "verify-for")) ||
+                    (get(a, "verify-for") && !get(a, "game"))))
+        return ARGS;
     if (editing && !get(a, "game") && (equal(get(a, "source"), "runtime") || name || get(a, "dir")))
         return ARGS;
-    bool existing = refine || matches || show || del || (editing && get(a, "game"));
+    bool watching = includes(" watch wait ", cmd);
+    if (watching && (!get(a, "game") || a->quiet))
+        return ARGS;
+    bool checkpoint = equal(cmd, "checkpoint");
+    size_t slot;
+    if (!number(a, "slot", 0, CHECKPOINT_SLOTS, &slot) ||
+        ((checkpoint || comparing || get(a, "slot")) && !slot))
+        return ARGS;
+    bool existing = equal(cmd, "history") || comparing || checkpoint || watching || refine ||
+                    matches || show || del || (editing && get(a, "game"));
     if ((existing && !name) || (name && !yen_name(name)) || (get(a, "dir") && !name))
         return ARGS;
     char path[1050];
@@ -615,23 +1420,54 @@ static int run(const Args *a, Work *w) {
     Query *q = &w->q;
     Header *h = &w->old.h;
     if (existing) {
-        int e = yen_fetch(path, &w->old);
+        Checkpoint cp = {0};
+        int e;
+        if (slot && !checkpoint) {
+            e = read_slot(path, dir, name, slot, &w->old, &cp);
+        } else
+            e = yen_fetch(path, &w->old);
         if (e)
             return e;
+        if (checkpoint) {
+            const char *event = get(a, "event");
+            if (event && !yen_name(event))
+                return ARGS;
+            cp.slot = slot;
+            strcpy(cp.session, name);
+            if (event)
+                strcpy(cp.event, event);
+            snprintf(path, sizeof path, "%s/yen-%s.%" YEN_PRI_SIZE ".yen", dir, name, slot);
+            e = yen_checkpoint(path, &w->old, &cp);
+            if (!e && !a->quiet)
+                printf("\"session\":\"%s\",\"slot\":%" YEN_PRI_SIZE ",\"total_matches\":%" PRIu64,
+                       name, slot, h->count);
+            return e;
+        }
         if (del) {
-            if ((e = yen_delete(path)))
+            if ((e = yen_delete(path, slot != 0)))
                 return e;
             if (!a->quiet)
                 printf("\"deleted\":true");
             return OK;
         }
+        if (branch)
+            snprintf(path, sizeof path, "%s/yen-%s.yen", dir, branch);
         q->type = yen_types + h->type;
         q->width = h->width;
         q->big = h->big != 0;
         q->start = h->start;
         q->end = h->end;
         q->step = h->step;
-        if (show && h->version == 2) {
+        if (comparing)
+            return diff(a, w, dir, name, slot);
+        if (equal(cmd, "history"))
+            return history(a, w, dir, name);
+        if (checking && !get(a, "game") && !get(a, "input") && !get(a, "source") &&
+            !get(a, "pid") && !get(a, "base") && !get(a, "length") && !get(a, "timeout"))
+            return health(a, w, false);
+        if (show && h->version >= 2) {
+            if (!a->quiet && h->version == 4)
+                printf("\"guarded\":true,");
             if (!a->quiet)
                 printf("\"session\":\"%s\",\"type\":\"%s\",\"total_matches\":%" PRIu64
                        ",\"source\":\"game\",\"pid\":%" PRIu64 ",\"birth\":\"%" PRIu64
@@ -651,7 +1487,7 @@ static int run(const Args *a, Work *w) {
                        h->created, h->updated, yen_ops[h->op], h->step, h->start, h->end);
             return OK;
         }
-        if (matches && h->version == 2)
+        if (matches && h->version >= 2)
             return a->quiet ? OK : game_page(w, &w->old);
         if (matches) {
             for (size_t i = q->start; i < q->end && w->used < w->limit; i += q->step)
@@ -666,9 +1502,9 @@ static int run(const Args *a, Work *w) {
     Source *s = &w->src;
     if (get(a, "game"))
         return game_command(a, w, path, refine, editing);
-    if (refine && h->version == 2)
+    if (refine && h->version >= 2)
         return ARGS;
-    int e = acquire(a, s, refine ? &h->id : NULL);
+    int e = acquire(a, s, refine ? &h->id : NULL, YEN_MAX);
     if (e)
         return e;
     if (refine && h->size != s->size)

@@ -1,0 +1,46 @@
+{
+  "examples": [
+    {
+      "args": "read --input max1 --type u64 --offset 0",
+      "status": 0,
+      "response": {
+        "schema_version": 1,
+        "command": "read",
+        "result": {
+          "offset": "0x0",
+          "type": "u64",
+          "value": "18446744073709551615"
+        },
+        "ok": true
+      }
+    },
+    {
+      "args": "read",
+      "status": 2,
+      "response": {
+        "schema_version": 1,
+        "command": "read",
+        "result": {},
+        "ok": false,
+        "error": {
+          "code": "INVALID_ARGUMENT",
+          "message": "Check command help, arguments and ranges.",
+          "retryable": false
+        }
+      }
+    },
+    {
+      "args": "scan --help",
+      "status": 0,
+      "response": {
+        "schema_version": 1,
+        "command": "scan",
+        "result": {
+          "usage": "yen scan [--json | --quiet]  game  input source pid base length  type endian width  start end align limit skip timeout  op value high tolerance unknown changed unchanged increased decreased  session dir "
+        },
+        "ok": true
+      }
+    }
+  ],
+  "session": "0100000000000000c3e7326b00000000c3e7326b000000003d88a3fc8b1af58c080000000000000007000000000000000800000000000000000000000000000008000000000000000100000000000000000000000000000001000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffff7be9e6f130ab604a"
+}

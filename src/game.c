@@ -112,6 +112,90 @@ static bool covers(const MEMORY_BASIC_INFORMATION *info, Location loc, size_t si
            loc.address - start <= info->RegionSize - size;
 }
 
+static int check_context(HANDLE process, Location loc, const Context *guard) {
+    uint64_t address;
+    if (!yen_relative(loc, guard->relative, &address))
+        return OFFSET;
+    MEMORY_BASIC_INFORMATION info;
+    const void *p = (const void *)(uintptr_t)address;
+    if (!VirtualQueryEx(process, p, &info, sizeof info) ||
+        !covers(&info, (Location){address, loc.allocation}, 4))
+        return STALE;
+    uint32_t observed;
+    SIZE_T n = 0;
+    if (!ReadProcessMemory(process, p, &observed, sizeof observed, &n) || n != sizeof observed)
+        return INCOMPLETE;
+    return observed == guard->expected ? OK : MISMATCH;
+}
+#endif
+
+int yen_game_context(const char *name, uint64_t pid, State *state, Context guard) {
+#ifdef _WIN32
+    Header *h = &state->h;
+    if ((h->version != 2 && h->version != 3) || !yen_context_type(h) ||
+        !yen_valid_delta(guard.relative))
+        return UNSUPPORTED;
+    if (h->count != state->set.count || !h->count)
+        return SESSION;
+    if (h->count > CONTEXT_MAX)
+        return LIMIT;
+    Identity identity = h->id;
+    HANDLE process = NULL;
+    int e = open_game(name, pid, &identity, false, &process);
+    Location *locations = (Location *)state->set.bits;
+    size_t selected = SIZE_MAX;
+    for (size_t i = 0; !e && i < state->set.count; i++) {
+        Location loc = locations[i];
+        const void *p = (const void *)(uintptr_t)loc.address;
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQueryEx(process, p, &info, sizeof info) || !covers(&info, loc, 4)) {
+            e = STALE;
+            break;
+        }
+        int match = check_context(process, loc, &guard);
+        if (match == MISMATCH)
+            continue;
+        if (match) {
+            e = match;
+            break;
+        }
+        if (selected != SIZE_MAX) {
+            e = AMBIGUOUS;
+            break;
+        }
+        uint32_t value;
+        SIZE_T n = 0;
+        if (!ReadProcessMemory(process, p, &value, sizeof value, &n) || n != sizeof value)
+            e = INCOMPLETE;
+        else if (memcmp(&value, state->set.values + 4 * i, 4))
+            e = MISMATCH;
+        selected = i;
+    }
+    if (process)
+        CloseHandle(process);
+    if (e)
+        return e;
+    if (selected == SIZE_MAX)
+        return MISMATCH;
+    locations[0] = locations[selected];
+    memmove(state->set.values, state->set.values + 4 * selected, 4);
+    state->set.count = 1;
+    h->count = h->size = h->end = 1;
+    h->updated = (uint64_t)time(NULL);
+    h->hash = yen_expired_total(h);
+    h->version = 4;
+    state->guard = guard;
+    return OK;
+#else
+    (void)name;
+    (void)pid;
+    (void)state;
+    (void)guard;
+    return UNSUPPORTED;
+#endif
+}
+
+#ifdef _WIN32
 static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
     SYSTEM_INFO system;
     GetSystemInfo(&system);
@@ -137,6 +221,11 @@ static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
         for (size_t offset = 0; offset < info.RegionSize;) {
             size_t remaining = info.RegionSize - offset;
             size_t size = remaining > CHUNK ? CHUNK : remaining;
+            if (batch->state->candidate_limit) {
+                size_t left = batch->state->candidate_limit - batch->state->set.count;
+                if (size > left * q.width)
+                    size = left * q.width;
+            }
             batch->base = base + offset;
             SIZE_T got = 0;
             if (!ReadProcessMemory(process, (const void *)(uintptr_t)batch->base, buffer, size,
@@ -148,6 +237,9 @@ static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
             Candidates hits = {0};
             if (!yen_scan(&q, (Buffer){buffer, size}, NULL, &hits, append, batch))
                 return cancelled(batch) ? TIMEOUT : LIMIT;
+            if (batch->state->candidate_limit &&
+                batch->state->set.count == batch->state->candidate_limit)
+                return OK;
             if (size == remaining)
                 break;
             // Leave incomplete fields for the next chunk when scanning unaligned values.
@@ -218,8 +310,9 @@ int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *
     if (e)
         return e;
     uint64_t stamp = (uint64_t)time(NULL), count = next->set.count;
-    next->h = (Header){2,        old ? old->h.created : stamp,
-                       stamp,    identity.base,
+    uint64_t expired = (old ? yen_expired_total(&old->h) : 0) + next->invalidated_candidates;
+    next->h = (Header){3,        old ? old->h.created : stamp,
+                       stamp,    expired,
                        count,    (uint64_t)(q->type - yen_types),
                        q->width, 0,
                        count,    q->step,
@@ -237,34 +330,105 @@ int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *
 #endif
 }
 
-int yen_game_edit(const char *name, uint64_t pid, const State *state, const byte *expected,
-                  const byte *replacement, bool dry) {
 #ifdef _WIN32
-    if (state->h.version != 2 || state->set.count != 1 || !state->h.width || state->h.width > 8)
+static volatile LONG interrupted;
+
+static BOOL WINAPI interrupt_watch(DWORD event) {
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
+        return FALSE;
+    InterlockedExchange(&interrupted, 1);
+    return TRUE;
+}
+
+static size_t finish_sample(Observation *o, uint64_t start, size_t next, size_t due, size_t last) {
+    // Skip missed slots instead of counting bursts of catch-up reads as evidence.
+    o->elapsed = GetTickCount64() - start;
+    size_t slot = o->elapsed >= o->duration ? last : (size_t)o->elapsed / o->interval;
+    // A late final read can miss a full interval even after slot is capped.
+    size_t skipped = slot - next;
+    if (!skipped && o->elapsed - due >= o->interval)
+        skipped = 1;
+    o->gaps += skipped;
+    o->samples++;
+    return slot;
+}
+
+static int sample_window(HANDLE process, Location loc, const Query *q, const byte *expected,
+                         Observation *o) {
+    const void *address = (const void *)(uintptr_t)loc.address;
+    const uint64_t start = GetTickCount64();
+    const size_t last = (o->duration + o->interval - 1) / o->interval;
+    size_t next = 0;
+    byte previous[8] = {0};
+    uint64_t stable_since = 0;
+    for (;;) {
+        size_t due = next == last ? o->duration : next * o->interval;
+        o->elapsed = GetTickCount64() - start;
+        if (InterlockedCompareExchange(&interrupted, 0, 0)) {
+            o->outcome = "cancelled";
+            return OK;
+        }
+        if (o->elapsed < due) {
+            Sleep((DWORD)(due - o->elapsed));
+            continue;
+        }
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQueryEx(process, address, &info, sizeof info))
+            return UNAVAILABLE;
+        if (!covers(&info, loc, q->width))
+            return STALE;
+        byte value[8];
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(process, address, value, q->width, &got) || got != q->width)
+            return INCOMPLETE;
+        if (!yen_format(q, value, o->observed))
+            return CORRUPT;
+
+        size_t slot = finish_sample(o, start, next, due, last);
+        bool skipped = slot != next || o->elapsed - due >= o->interval;
+        if (InterlockedCompareExchange(&interrupted, 0, 0)) {
+            o->outcome = "cancelled";
+            return OK;
+        }
+        bool matched;
+        if (o->stable_for) {
+            if (o->samples == 1 || skipped || !yen_compare(q, value, previous))
+                stable_since = o->elapsed;
+            memcpy(previous, value, q->width);
+            matched = o->elapsed - stable_since >= o->stable_for;
+        } else {
+            matched = yen_compare(q, value, expected);
+        }
+        if (matched) {
+            o->outcome = o->waiting ? "matched" : "changed";
+            return OK;
+        }
+        if (slot == last) {
+            o->outcome = o->gaps ? "inconclusive" : o->waiting ? "timeout" : "unchanged_in_window";
+            return OK;
+        }
+        next = slot + 1;
+    }
+}
+#endif
+
+int yen_game_observe(const char *name, uint64_t pid, const State *state, const Query *q,
+                     const byte *expected, Observation *o) {
+#ifdef _WIN32
+    if (state->h.version < 2 || state->set.count != 1 || !q->width || q->width > 8)
         return AMBIGUOUS;
     Identity identity = state->h.id;
     HANDLE process = NULL;
-    int e = open_game(name, pid, &identity, !dry, &process);
+    int e = open_game(name, pid, &identity, false, &process);
     if (!e) {
         Location loc;
         memcpy(&loc, state->set.bits, sizeof loc);
-        void *address = (void *)(uintptr_t)loc.address;
-        MEMORY_BASIC_INFORMATION info;
-        SIZE_T n = 0;
-        byte value[8];
-        size_t width = state->h.width;
-        if (!VirtualQueryEx(process, address, &info, sizeof info) || !covers(&info, loc, width))
-            e = STALE;
-        else if (!ReadProcessMemory(process, address, value, width, &n) || n != width)
+        InterlockedExchange(&interrupted, 0);
+        if (!SetConsoleCtrlHandler(interrupt_watch, TRUE))
             e = UNAVAILABLE;
-        else if (memcmp(value, expected, width))
-            e = MISMATCH;
-        else if (!dry) {
-            if (!WriteProcessMemory(process, address, replacement, width, &n) || n != width)
-                e = INCOMPLETE;
-            else if (!ReadProcessMemory(process, address, value, width, &n) || n != width ||
-                     memcmp(value, replacement, width))
-                e = VERIFY;
+        else {
+            e = sample_window(process, loc, q, expected, o);
+            SetConsoleCtrlHandler(interrupt_watch, FALSE);
         }
     }
     if (process)
@@ -274,9 +438,176 @@ int yen_game_edit(const char *name, uint64_t pid, const State *state, const byte
     (void)name;
     (void)pid;
     (void)state;
+    (void)q;
     (void)expected;
-    (void)replacement;
+    (void)o;
+    return UNSUPPORTED;
+#endif
+}
+
+#ifdef _WIN32
+static int check_field(HANDLE process, const State *state, Location loc, const Pattern *expected) {
+    const void *address = (const void *)(uintptr_t)loc.address;
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQueryEx(process, address, &info, sizeof info) ||
+        !covers(&info, loc, expected->size))
+        return STALE;
+    if (state->h.version == 4) {
+        int e = check_context(process, loc, &state->guard);
+        if (e)
+            return e;
+    }
+    byte value[8];
+    SIZE_T n = 0;
+    if (!ReadProcessMemory(process, address, value, expected->size, &n) || n != expected->size)
+        return UNAVAILABLE;
+    return memcmp(value, expected->data, n) ? MISMATCH : OK;
+}
+#endif
+
+int yen_game_edit(const char *name, uint64_t pid, const State *state, const Pattern *expected,
+                  const Pattern *replacement, bool dry, bool restore, EditReceipt *receipt) {
+    *receipt = (EditReceipt){0};
+    const Header *h = &state->h;
+    if (h->count != 1 || state->set.count != 1)
+        return AMBIGUOUS;
+    if (h->version < 2 || h->version > 4 || !h->id.pid || !h->id.birth || h->big || h->type >= 10 ||
+        h->width != yen_types[h->type].size || h->width > 8 || h->width != expected->size ||
+        h->width != replacement->size ||
+        (h->version == 4 && (!yen_context_type(h) || !yen_valid_delta(state->guard.relative))))
+        return CORRUPT;
+    if (memcmp(state->set.values, restore ? replacement->data : expected->data, h->width))
+        return MISMATCH;
+#ifdef _WIN32
+    Identity identity = h->id;
+    HANDLE process = NULL;
+    int e = open_game(name, pid, &identity, !dry, &process);
+    if (!e) {
+        Location loc;
+        memcpy(&loc, state->set.bits, sizeof loc);
+        e = check_field(process, state, loc, expected);
+        if (!e && !dry) {
+            // One attempt only. A short transfer or failed verification may leave changed bytes.
+            receipt->attempted = true;
+            SIZE_T written = 0;
+            BOOL ok = WriteProcessMemory(process, (void *)(uintptr_t)loc.address, replacement->data,
+                                         h->width, &written);
+            receipt->reported = written;
+            if (!ok || written != h->width)
+                e = INCOMPLETE;
+            else if (check_field(process, state, loc, replacement))
+                e = VERIFY;
+        }
+    }
+    if (process)
+        CloseHandle(process);
+    return e;
+#else
+    (void)name;
+    (void)pid;
     (void)dry;
+    return UNSUPPORTED;
+#endif
+}
+
+#ifdef _WIN32
+static int sample_group(HANDLE process, const State *group, const Pattern *replacement,
+                        Propagation *report, uint64_t start) {
+    Observation *o = &report->window;
+    const Location *locations = (const Location *)group->set.bits;
+    size_t last = (o->duration + o->interval - 1) / o->interval;
+    for (size_t next = 0; next <= last;) {
+        size_t due = next == last ? o->duration : next * o->interval;
+        uint64_t elapsed = GetTickCount64() - start;
+        if (InterlockedCompareExchange(&interrupted, 0, 0)) {
+            o->outcome = "cancelled";
+            return OK;
+        }
+        if (elapsed < due) {
+            Sleep((DWORD)(due - elapsed));
+            continue;
+        }
+        // Commit only full rounds so every candidate has the same sample count.
+        bool matches[PROPAGATION_MAX];
+        for (size_t i = 0; i < group->set.count; i++) {
+            int e = check_field(process, group, locations[i], replacement);
+            if (e && e != MISMATCH)
+                return e;
+            matches[i] = !e;
+        }
+        next = finish_sample(o, start, next, due, last) + 1;
+        for (size_t i = 0; i < group->set.count; i++) {
+            if (matches[i] && !report->seen[i])
+                report->first_ms[i] = o->elapsed;
+            report->seen[i] |= matches[i];
+            report->last[i] = matches[i];
+        }
+    }
+    o->outcome = o->gaps ? "inconclusive" : "complete";
+    return OK;
+}
+#endif
+
+int yen_game_propagate(const char *name, uint64_t pid, const State *target, const State *group,
+                       const Pattern *expected, const Pattern *replacement, bool dry,
+                       bool authorized, EditReceipt *receipt, Propagation *report) {
+    *receipt = (EditReceipt){0};
+    const Header *h = &group->h, *t = &target->h;
+    Observation *o = &report->window;
+    if (dry == authorized || !pid || !expected->size || expected->size > 8 ||
+        replacement->size != expected->size ||
+        !memcmp(expected->data, replacement->data, expected->size) ||
+        (!dry && (o->interval < OBSERVE_MIN_MS || o->interval > 1000 || o->duration < o->interval ||
+                  o->duration > OBSERVE_MAX_MS ||
+                  (o->duration + o->interval - 1) / o->interval >= OBSERVE_MAX_SAMPLES)))
+        return ARGS;
+    if (t->count != 1 || target->set.count != 1 || h->count < 2 || h->count > PROPAGATION_MAX ||
+        h->count != group->set.count)
+        return AMBIGUOUS;
+    if (h->version < 2 || h->version > 3 || t->version != 3 || h->type != t->type ||
+        h->width != expected->size || h->width != t->width || h->big || h->created != t->created ||
+        h->id.pid != pid || t->id.pid != pid || t->id.birth != h->id.birth ||
+        t->id.base != h->id.base)
+        return STALE;
+    const Location *locations = (const Location *)group->set.bits;
+    report->target = 0;
+    for (size_t i = 0; i < h->count; i++) {
+        if (i && locations[i].address < locations[i - 1].address + h->width)
+            return ARGS;
+        if (!memcmp(locations + i, target->set.bits, sizeof(Location)))
+            report->target = i + 1;
+        if (memcmp(group->set.values + i * h->width, expected->data, h->width))
+            return MISMATCH;
+    }
+    if (!report->target)
+        return STALE;
+#ifdef _WIN32
+    Identity identity = h->id;
+    HANDLE reader = NULL;
+    int e = open_game(name, pid, &identity, false, &reader);
+    for (size_t i = 0; !e && i < h->count; i++)
+        e = check_field(reader, group, locations[i], expected);
+    if (!e) {
+        InterlockedExchange(&interrupted, 0);
+        if (!SetConsoleCtrlHandler(interrupt_watch, TRUE))
+            e = UNAVAILABLE;
+        else {
+            if (InterlockedCompareExchange(&interrupted, 0, 0))
+                e = INCOMPLETE;
+            else
+                e = yen_game_edit(name, pid, target, expected, replacement, dry, false, receipt);
+            if (!e && !dry) {
+                o->outcome = "inconclusive";
+                report->error = sample_group(reader, group, replacement, report, GetTickCount64());
+            }
+            SetConsoleCtrlHandler(interrupt_watch, FALSE);
+        }
+    }
+    if (reader)
+        CloseHandle(reader);
+    return e;
+#else
+    (void)name;
     return UNSUPPORTED;
 #endif
 }

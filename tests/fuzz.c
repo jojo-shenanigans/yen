@@ -8,6 +8,8 @@ int LLVMFuzzerTestOneInput(const byte *data, size_t size) {
     char text[YEN_TEXT + 1];
     memcpy(text, data, size);
     text[size] = 0;
+    Series series;
+    (void)yen_balances(text, 1 + data[0] % FRAME_LIMIT, &series);
     Pattern pattern;
     if (yen_pattern(text, true, &pattern))
         (void)yen_match(&pattern, data, size);

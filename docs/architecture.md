@@ -30,3 +30,126 @@ Use an existing private directory with a simple ASCII path and names of 1–48 l
 Version 1 targets 64-bit little-endian hosts. The header contains 17 consecutive uint64 fields in order: version, created and updated Unix seconds, source FNV-1a fingerprint, size, zero-based type index, width, start, exclusive end, stride, big-endian flag, operator index, count, PID, base, length and creation FILETIME. Indices follow capabilities order. Dump identity fields after count are zero. A bitmap follows with one bit per source byte, low bit first, followed by packed candidate bytes in ascending offset order (256 MiB cap) and a 64-bit FNV-1a checksum of preceding bytes. This format is internal. No unrelated source bytes are stored except when every offset qualifies.
 
 Supplying a new dump to refine declares it a related generation. Equal size is required but cannot prove common layout. Runtime matching also requires PID, creation time, base and length. A raw snapshot loses that identity. A restore uses the preserved original as the undo record. All bytes outside the selected field must match and the current field must satisfy --expect. Keep the trusted original for each edit. See [security](../SECURITY.md).
+
+## Bounded observation
+
+Watch, wait and optional post-edit checks open a new query/read handle bound
+to the saved instance. The edit handle is closed first. Each sample checks
+that the original allocation still covers the typed field before reading its
+exact width. The sampler keeps constant additional state and never saves a
+session. Existing session size limits still apply at load time.
+
+GetTickCount64 drives absolute deadlines including the final sample. Skip
+missed slots without replaying them. The window covers at most 60 seconds and
+601 scheduled reads. Ctrl+C and Ctrl+Break request cooperative cancellation
+when delivered by the console. A launcher can terminate the process instead.
+Reads are not atomic with allocation checks. Reuse at the same address, short
+transitions between samples and changes after observation may escape detection.
+
+## Retained observations
+
+Checkpoint v1 files use yen-NAME.SLOT.yen in the same private directory.
+A 120-byte prefix stores a little-endian format marker, slot, two 49-byte
+NUL-terminated fields for session and reported event, and six reserved bytes.
+The checksum covers the session header, prefix, index and values in that order.
+The reader validates size and counts before allocating. Exclusive installation
+prevents replacement. Eight slots of at most 8 MiB and 65,536 candidates each
+bound retention per session. Keep one writer and restrict directory access.
+Deleting a parent requires clearing its slots. A fork installs a new session
+only after reading the source again and never inherits edit authorization.
+
+New sparse game sessions use version 3. The base field retains the image
+fingerprint. The former duplicate hash field counts cumulative allocation
+invalidations. Version 2 remains readable with zero prior invalidations as
+the baseline. Older binaries cannot read version 3. Diff checks creation time,
+source identity, type and layout, then checks for a subset of the original
+offsets or address and allocation pairs. It counts expired locations by the
+counter delta. Remaining losses were filtered. It cannot identify which lost
+address expired or detect reuse at the same address and allocation base.
+
+## Derived balance fixture
+
+The offline test harness in tests/balance.py generates shuffled snapshots privately.
+Only the reported action, amount and displayed balance belong in the agent request.
+Replay 33 → 23 → 8, refresh, then earn 34 to reach 42. Generate the final purchase
+only during validation. The evaluator checks direct, mirrored, noisy, collection
+and unavailable variants independently of the agent.
+
+Behavioral frames use exclusive checkpoint files named yen-NAME.bN.yen,
+separate from searchable and editable sessions. Use one writer per private
+directory. Frames contain sensitive sampled values. Eight 8 MiB slots cap
+retention at 64 MiB per name. File inputs and explicit runtime ranges are
+limited to 16 MiB. The default --candidates ceiling is 65,536 aligned i32
+locations in ascending order and can be lowered. A named game stops at that
+ceiling and conservatively reports partial coverage. The cooperative --timeout
+defaults to 5,000 ms (1–60,000). Blocking I/O can overrun it.
+
+Behavioral records bind the baseline to each later frame by name, slot, creation
+time, source identity and layout. Game locations must remain a subset with matching
+allocation bases. Groups walks at most eight ordered lists of 65,536 locations
+using one cursor per list. A gap in the stored sequence fails the comparison.
+Equal-length files still require independent provenance checks.
+
+## Relationship discovery
+
+Both commands read one validated behavioral trace and never open the target.
+IDs count from one in baseline order. Game samples must keep the same address
+and allocation. Missing locations are excluded and counted as expired.
+Subtraction and inverse operations use widened intermediates and reject results
+outside signed i32. The event model covers independent positive gains and
+purchases with optional idle periods. It cannot reconstruct a sum over a collection.
+
+Experimental discovery sorts no raw memory and evaluates no user expressions.
+It partitions candidates by training behavior, then visits eligible pairs in
+baseline order. Only pairs that pass the held-out event yield explanations.
+Both operands and the displayed balance come from that same final frame.
+One allocation holds at most 65,536 series (2.5 MiB on the
+supported 64-bit ABI) beyond the eight bounded frames. The single-threaded
+search checks its elapsed-time budget every 128 candidates and pairs. The
+default is 5 seconds, with a 60-second maximum. Deadlines are cooperative
+and include loading. Blocking file operations can overrun them. Timeout during
+loading returns the usual error. Timeout during search reports partial work.
+
+## Guarded four-byte candidates
+
+Context checks up to 4,096 existing aligned i32 or u32 game candidates through
+a read-only handle. A nonzero signed displacement in bytes must be a multiple
+of four within ±64. Both fields must fit eligible regions of the original
+allocation. Out-of-range or unavailable evidence aborts the entire filter.
+A unique match must still have its saved value. Creation is exclusive.
+
+Version 4 extends the version 3 sparse game header with eight bytes before
+the single location. A signed little-endian i32 displacement precedes the
+expected four context bytes. Both participate in the checksum immediately
+after the header. Older readers reject this version. Refinement and forking
+cannot discard a guard. Start from the original session for another filter.
+
+For a guarded write or restore, the game backend checks the saved numeric
+width and edit direction, opens the original process instance and checks
+the allocation, context and expected live bytes. A preview stops there using
+read-only access. A real edit requests one transfer of exactly four bytes
+at the candidate itself. Immediate verification checks allocation, context
+and read-back on the same handle. Failure never triggers a retry or rollback.
+
+These are separate operating system calls. The target can change between
+checks, after verification, or reuse the same address and allocation base.
+A concurrent update to the adjacent word is never part of the requested
+transfer. No claim of atomicity or persistence follows from verification.
+
+## Propagation
+
+The single-candidate write path accepts an optional group checkpoint.
+The CLI requires an explicit PID, both peer options and either a dry run
+or explicit propagation authorization with a bounded verification window.
+The game layer rejects mismatched process identities, layouts, overlapping
+fields, missing targets, changed values and no-op replacements. Guarded
+sessions cannot be substituted for an unchanged game fork.
+
+A read-only handle checks all rows before the existing single-target edit
+opens a writer. The writer closes before sampling. All candidates share
+one observation window and one deadline per round. Reads within a round
+are sequential, not atomic. Changes between baseline, edit and sampling
+can be missed or attributed incorrectly. Recheck allocation eligibility
+each round. Never infer a write order from equal round timestamps.
+The 16-row and 601-round limits bound follow-up to 9,616 field reads.
+The session and checkpoint are unchanged. No trace files are required.

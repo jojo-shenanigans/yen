@@ -236,3 +236,328 @@ bool yen_scan(const Query *q, Buffer buf, const Candidates *old, Candidates *out
     }
     return true;
 }
+
+// Refinement can only remove locations. Reject additions or changed allocation identities.
+bool yen_diff(const Query *q, bool game, const Candidates *before, const Candidates *after,
+              Visitor visit, void *ctx) {
+    if (!q->width || !q->step || after->count > before->count ||
+        (game && (q->start || q->end != before->count)))
+        return false;
+    const Location *a = (const Location *)before->bits, *b = (const Location *)after->bits;
+    size_t j = 0, k = 0;
+    for (size_t i = q->start; i < q->end; i += game ? 1 : q->step) {
+        size_t offset = i;
+        if (game) {
+            if (j == after->count)
+                break;
+            if (a[k].address != b[j].address) {
+                k++;
+                continue;
+            }
+            if (a[k].allocation != b[j].allocation)
+                return false;
+            offset = a[k].address;
+        } else {
+            if (!yen_selected(before, i)) {
+                if (yen_selected(after, i))
+                    return false;
+                continue;
+            }
+            if (!yen_selected(after, i)) {
+                k++;
+                continue;
+            }
+        }
+        if (j >= after->count || k >= before->count)
+            return false;
+        const byte *value = after->values + j * q->width;
+        if (!valid_value(q, value) || !valid_value(q, before->values + k * q->width))
+            return false;
+        if (visit && yen_compare(q, value, before->values + k * q->width) &&
+            !visit(ctx, offset, value))
+            return false;
+        j++;
+        k++;
+    }
+    return j == after->count;
+}
+
+// Align survivors by location. A disappeared allocation never contributes a zero delta.
+bool yen_group(const Candidates *const *frames, size_t n, bool game, Behavior *result) {
+    if (n < 2 || n > FRAME_LIMIT)
+        return false;
+    size_t cursor[FRAME_LIMIT] = {0};
+    const Candidates *last = frames[n - 1];
+    for (size_t i = 0; i < last->count; i++) {
+        bool up = false, down = false, sync = true, inverse = true;
+        int32_t previous = 0;
+        for (size_t j = 0; j < n; j++) {
+            const Candidates *s = frames[j];
+            size_t k = i;
+            if (game) {
+                const Location *loc = (const Location *)s->bits;
+                Location target = ((const Location *)last->bits)[i];
+                k = cursor[j];
+                while (k < s->count && loc[k].address < target.address)
+                    k++;
+                if (k == s->count || loc[k].address != target.address ||
+                    loc[k].allocation != target.allocation)
+                    return false;
+                cursor[j] = k + 1;
+            }
+            if (k >= s->count)
+                return false;
+            int32_t current;
+            memcpy(&current, s->values + 4 * k, 4);
+            int64_t delta = (int64_t)current - previous;
+            previous = current;
+            if (!j)
+                continue;
+            Event *e = &result->events[j];
+            if (delta > 0) {
+                e->up++;
+                up = true;
+            }
+            if (delta < 0) {
+                e->down++;
+                down = true;
+            }
+            if (e->action == UNKNOWN) {
+                if (delta)
+                    sync = inverse = false;
+                continue;
+            }
+            if (e->action == IDLE) {
+                if (delta) {
+                    e->contradictions++;
+                    sync = inverse = false;
+                } else
+                    e->support++;
+                continue;
+            }
+            bool size_ok = delta && (!e->amount || llabs(delta) == e->amount);
+            bool aligned = size_ok && ((delta > 0) == (e->action == EARN));
+            sync = sync && aligned;
+            inverse = inverse && (size_ok && !aligned);
+            if (aligned)
+                e->support++;
+            else if (size_ok)
+                e->inverse++;
+            else
+                e->contradictions++;
+        }
+        enum behavior kind = !up && !down ? STABLE
+                             : sync       ? SYNCHRONIZED
+                             : inverse    ? INVERSE
+                             : up && down ? MIXED
+                             : up         ? INCREASING
+                                          : DECREASING;
+        result->counts[kind]++;
+    }
+    return true;
+}
+
+bool yen_balances(const char *text, size_t n, Series *out) {
+    if (!text || !n || n > FRAME_LIMIT)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        bool negative = *text == '-';
+        const char *digits = text + negative;
+        size_t len = strspn(digits, "0123456789");
+        if (!len || len > 10 || (len > 1 && digits[0] == '0'))
+            return false;
+        int64_t value = 0;
+        for (size_t j = 0; j < len; j++)
+            value = value * 10 + (digits[j] - '0');
+        if (negative)
+            value = -value;
+        if (value < INT32_MIN || value > INT32_MAX)
+            return false;
+        out->value[i] = (int32_t)value;
+        text = digits + len;
+        if (i + 1 < n && *text++ != ',')
+            return false;
+    }
+    return !*text;
+}
+
+// IDs are one-based baseline ordinals, never live addresses.
+bool yen_series(const Candidates *const *frames, size_t n, bool game, size_t id, Series *series) {
+    if (!n || n > FRAME_LIMIT || !id || id > frames[0]->count)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        const Candidates *s = frames[i];
+        size_t k = id - 1;
+        if (game && i) {
+            const Location *locations = (const Location *)s->bits;
+            Location target = ((const Location *)frames[0]->bits)[k];
+            size_t end = s->count;
+            k = 0;
+            while (k < end) {
+                size_t mid = k + (end - k) / 2;
+                if (locations[mid].address < target.address)
+                    k = mid + 1;
+                else
+                    end = mid;
+            }
+            if (k == s->count || locations[k].address != target.address ||
+                locations[k].allocation != target.allocation)
+                return false;
+        }
+        if (k >= s->count)
+            return false;
+        memcpy(&series->value[i], s->values + 4 * k, 4);
+    }
+    return true;
+}
+
+static bool role_step(const Series *s, size_t i, const Event *e, enum action role) {
+    int64_t delta = (int64_t)s->value[i] - s->value[i - 1];
+    return e->action == role ? delta > 0 && (!e->amount || delta == e->amount) : delta == 0;
+}
+
+Check yen_relation(const Event *events, size_t n, const Series *balance, const Series *earned,
+                   const Series *spent) {
+    if (n < 4 || n > FRAME_LIMIT)
+        return (Check){UNRESOLVED, 0};
+    bool gain = false, purchase = false;
+    for (size_t i = 0; i < n; i++) {
+        const Event *e = &events[i];
+        if (i && e->action != EARN && e->action != SPEND && e->action != IDLE)
+            return (Check){UNRESOLVED, i + 1};
+        // The final event may falsify the fit but cannot supply missing training evidence.
+        if (i == n - 1 && (!gain || !purchase || e->action == IDLE))
+            return (Check){UNRESOLVED, 0};
+        int64_t delta = (int64_t)earned->value[i] - spent->value[i];
+        if (delta < INT32_MIN || delta > INT32_MAX)
+            return (Check){OUT_OF_RANGE, i + 1};
+        if (delta != balance->value[i] ||
+            (i && (!role_step(earned, i, e, EARN) || !role_step(spent, i, e, SPEND))))
+            return (Check){CONTRADICTED, i + 1};
+        if (i) {
+            gain |= e->action == EARN;
+            purchase |= e->action == SPEND;
+        }
+    }
+    return (Check){CONSISTENT, 0};
+}
+
+Check yen_expected(const Event *events, size_t n, const Series *balance, const Series *known,
+                   bool missing_earned, Series *expected) {
+    if (!n || n > FRAME_LIMIT)
+        return (Check){UNRESOLVED, 0};
+    for (size_t i = 0; i < n; i++) {
+        int64_t value = (int64_t)known->value[i] +
+                        (missing_earned ? (int64_t)balance->value[i] : -(int64_t)balance->value[i]);
+        if (value < INT32_MIN || value > INT32_MAX)
+            return (Check){OUT_OF_RANGE, i + 1};
+        expected->value[i] = (int32_t)value;
+    }
+    return yen_relation(events, n, balance, missing_earned ? expected : known,
+                        missing_earned ? known : expected);
+}
+
+typedef struct {
+    size_t id;
+    Series samples;
+} Operand;
+
+// Test eligibility only on the training prefix. The last sample can only reject a fit.
+static bool eligible_role(const Event *events, size_t n, const Series *s, enum action role) {
+    for (size_t i = 1; i < n - 1; i++)
+        if (!role_step(s, i, &events[i], role))
+            return false;
+    return true;
+}
+bool yen_discover(const Candidates *const *frames, size_t n, bool game, const Event *events,
+                  const Series *balance, size_t candidates, size_t pairs, bool (*cancel)(void *),
+                  void *ctx, Discovery *out) {
+    if (n > FRAME_LIMIT || !candidates || candidates > DISCOVERY_MAX || !pairs ||
+        pairs > DISCOVERY_MAX)
+        return false;
+    *out = (Discovery){.stop = NEED_EVENTS};
+    if (n < 4 || (events[n - 1].action != EARN && events[n - 1].action != SPEND))
+        return true;
+    bool gain = false, purchase = false;
+    for (size_t i = 1; i < n - 1; i++) {
+        if (events[i].action == EARN)
+            gain = true;
+        else if (events[i].action == SPEND)
+            purchase = true;
+        else if (events[i].action != IDLE)
+            return true;
+    }
+    if (!gain || !purchase)
+        return true;
+    size_t count = frames[0]->count < candidates ? frames[0]->count : candidates;
+    out->stop = count < frames[0]->count ? CANDIDATE_CAP : SEARCH_DONE;
+    if (!count)
+        return true;
+    Operand *pool = calloc(count, sizeof *pool);
+    if (!pool)
+        return false;
+    // Independent gains and purchases make the two roles disjoint.
+    size_t earned = 0, spent = count;
+    for (size_t i = 0; i < count; i++) {
+        if (i % 128 == 0 && cancel && cancel(ctx)) {
+            out->stop = DEADLINE;
+            goto done;
+        }
+        Operand op = {.id = i + 1};
+        out->examined++;
+        if (!yen_series(frames, n, game, op.id, &op.samples))
+            continue;
+        if (eligible_role(events, n, &op.samples, EARN))
+            pool[earned++] = op;
+        else if (eligible_role(events, n, &op.samples, SPEND))
+            pool[--spent] = op;
+    }
+    for (size_t i = 0; i < earned && spent < count; i++) {
+        for (size_t j = count; j > spent; j--) {
+            if (out->pairs == pairs) {
+                out->stop = PAIR_CAP;
+                goto done;
+            }
+            if (out->pairs % 128 == 0 && cancel && cancel(ctx)) {
+                out->stop = DEADLINE;
+                goto done;
+            }
+            const Operand *a = &pool[i], *b = &pool[j - 1];
+            out->pairs++;
+            Check fit = yen_relation(events, n, balance, &a->samples, &b->samples);
+            if (fit.verdict != CONSISTENT) {
+                if (fit.frame == n)
+                    out->rejected++;
+                continue;
+            }
+            if (out->survivors < EXPLANATION_LIMIT)
+                out->examples[out->survivors] =
+                    (Explanation){a->id, b->id, a->samples.value[n - 1], b->samples.value[n - 1],
+                                  balance->value[n - 1]};
+            out->survivors++;
+        }
+    }
+done:
+    free(pool);
+    return true;
+}
+
+bool yen_valid_delta(int32_t delta) {
+    return delta && delta >= -CONTEXT_RADIUS && delta <= CONTEXT_RADIUS && delta % 4 == 0;
+}
+bool yen_relative(Location loc, int32_t delta, uint64_t *address) {
+    if (!yen_valid_delta(delta) || !loc.allocation || loc.address < loc.allocation ||
+        loc.address % 4 || loc.address > UINTPTR_MAX - 4)
+        return false;
+    if (delta < 0) {
+        uint64_t back = (uint64_t)(-delta);
+        if (back > loc.address - loc.allocation)
+            return false;
+        *address = loc.address - back;
+    } else {
+        if (loc.address > UINTPTR_MAX - 4 - (uint64_t)delta)
+            return false;
+        *address = loc.address + (uint64_t)delta;
+    }
+    return true;
+}

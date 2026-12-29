@@ -3,8 +3,68 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+static volatile uint32_t *counters(void) {
+    volatile uint32_t *p = VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (p) {
+        p[0] = p[1022] = 314159265;
+        volatile double *values = (volatile double *)(p + 32);
+        values[0] = values[1] = 81927.125;
+        p[16] = p[17] = p[18] = 172839465;
+        p[2] = 17;
+        p[1024] = 29;
+        p[3] = p[1025] = 71;
+    }
+    return p;
+}
+
+static int precision(void) {
+    volatile uint32_t *p = counters();
+    if (!p)
+        return 1;
+    printf("%" PRIu32 " 0x%" PRIxPTR "\n", (uint32_t)GetCurrentProcessId(), (uintptr_t)p);
+    fflush(stdout);
+    int moved = 0, released = 0, refreshed = 0;
+    for (int i = 0; i < 36000; i++) {
+        Sleep(5);
+        if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
+            return 0;
+        p[1023]++;
+        p[17] = p[16];
+        if (!refreshed && GetFileAttributesA("refresh.fixture") != INVALID_FILE_ATTRIBUTES) {
+            volatile double *values = (volatile double *)(p + 32);
+            values[0] = values[1] = 36216.75;
+            refreshed = 1;
+            puts("refreshed");
+            fflush(stdout);
+        }
+        if (!released) {
+            p[1024] = GetFileAttributesA("shift.fixture") != INVALID_FILE_ATTRIBUTES ? 30 : 29;
+            if (GetFileAttributesA("release.fixture") != INVALID_FILE_ATTRIBUTES) {
+                if (!VirtualFree((void *)(p + 1024), 4096, MEM_DECOMMIT))
+                    return 1;
+                released = 1;
+                puts("released");
+                fflush(stdout);
+            }
+        }
+        if (!moved && GetFileAttributesA("replace.fixture") != INVALID_FILE_ATTRIBUTES) {
+            volatile uint32_t *next = counters();
+            if (!next || !VirtualFree((void *)p, 0, MEM_RELEASE))
+                return 1;
+            p = next;
+            moved = 1;
+            printf("0x%" PRIxPTR "\n", (uintptr_t)p);
+            fflush(stdout);
+        }
+    }
+    return 1;
+}
 #endif
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1], "precision"))
+        return precision();
+#endif
     unsigned char data[512] = {0};
     uint32_t stats[] = {100, 100, 1234, 500, 8, 1, UINT32_MAX, 0x80000000};
     float position[] = {1.25f, -2.5f, 0.5f};
@@ -26,6 +86,15 @@ int main(int argc, char **argv) {
             Sleep(50);
             if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
                 break;
+            if (damaged && *(volatile unsigned char *)(data + 256) == 90 &&
+                GetFileAttributesA("overwrite.fixture") != INVALID_FILE_ATTRIBUTES) {
+                *(volatile unsigned char *)(data + 256) = 42;
+                HANDLE ack = CreateFileA("overwrite.done", GENERIC_WRITE, FILE_SHARE_DELETE, NULL,
+                                         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+                if (ack == INVALID_HANDLE_VALUE)
+                    return 1;
+                CloseHandle(ack);
+            }
             if (damaged == 1 && GetFileAttributesA("spend.fixture") != INVALID_FILE_ATTRIBUTES) {
                 *(volatile unsigned char *)(data + 256) = 70;
                 damaged = 2;
