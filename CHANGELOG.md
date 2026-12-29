@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 · Local development
+
+- Report observed `earned`, `spent` and `validation_balance` from the same
+  final saved frame in experimental [discover](docs/json.md).
+  Each explanation includes a one-based `validation_frame`.
+- Migrate clients that adjusted pre-validation operands. The final event is
+  already included. Candidate IDs, search limits and write permissions are unchanged.
+
 ## 1.2.0 · Local development
 
 - Preview a [propagation test](skills/yen/references/commands.md) on 2–16
