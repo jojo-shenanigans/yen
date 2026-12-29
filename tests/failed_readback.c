@@ -32,7 +32,7 @@ static BOOL close_fixture(HANDLE handle) {
 
 static BOOL write_fixture(HANDLE process, LPVOID address, LPCVOID data, SIZE_T size,
                           SIZE_T *count) {
-    fprintf(stderr, "write-call:%" PRIxPTR ":%zu\n", (uintptr_t)address, size);
+    fprintf(stderr, "write-call:%" PRIxPTR ":%" PRIuPTR "\n", (uintptr_t)address, (uintptr_t)size);
     attempted = TRUE;
     if (active("partial.fixture") && size == 4) {
         WriteProcessMemory(process, address, data, 2, count);
