@@ -24,6 +24,14 @@
 #else
 #define ARCH "x86_64"
 #endif
+/* Some MinGW GCC versions check formats against MSVCRT even with ANSI stdio. */
+#if defined(__MINGW64__) && defined(_WIN64)
+_Static_assert(_Generic((size_t)0, uint64_t: 1, default: 0), "Expected 64-bit MinGW size_t");
+#define YEN_PRI_SIZE PRIu64
+#else
+#define YEN_PRI_SIZE "zu"
+#endif
+
 enum { PAGE_MAX = 1000 };
 typedef struct {
     const char *name, *options;
@@ -260,7 +268,7 @@ static void page(const Work *w, size_t total) {
 }
 static int read_slot(char path[1050], const char *dir, const char *name, size_t slot, State *state,
                      Checkpoint *cp) {
-    snprintf(path, 1050, "%s/yen-%s.%zu.yen", dir, name, slot);
+    snprintf(path, 1050, "%s/yen-%s.%" YEN_PRI_SIZE ".yen", dir, name, slot);
     int e = yen_load_checkpoint(path, state, cp);
     if (!e && (cp->slot != slot || !equal(cp->session, name)))
         return CORRUPT;
@@ -285,7 +293,7 @@ static int health(const Args *a, Work *w, bool checked) {
         if (!checked)
             printf(",\"eligible_candidates\":null");
         else {
-            printf(",\"checked_source\":\"%s\",\"eligible_candidates\":%zu",
+            printf(",\"checked_source\":\"%s\",\"eligible_candidates\":%" YEN_PRI_SIZE,
                    w->old.h.id.pid ? "live" : "file", w->next.set.count);
             if (w->next.set.count == 1)
                 printf(",\"current_value\":\"%s\"", current);
@@ -324,7 +332,9 @@ static int history(const Args *a, Work *w, const char *dir, const char *name) {
     size_t count = w->skip < n ? n - w->skip : 0;
     if (count > w->limit)
         count = w->limit;
-    printf(",\"total_checkpoints\":%zu,\"returned_checkpoints\":%zu,\"history\":[", n, count);
+    printf(",\"total_checkpoints\":%" YEN_PRI_SIZE ",\"returned_checkpoints\":%" YEN_PRI_SIZE
+           ",\"history\":[",
+           n, count);
     for (size_t i = 0; i < count; i++) {
         size_t j = w->skip + i;
         Checkpoint *cp = &entries[j].cp;
@@ -361,7 +371,7 @@ static int diff(const Args *a, Work *w, const char *dir, const char *name, size_
     if (!yen_diff(&w->q, game, &w->old.set, &w->next.set, collect, w))
         return STALE;
     if (!a->quiet) {
-        printf("\"evidence\":\"saved\",\"changed\":%zu,\"unchanged\":%" PRIu64
+        printf("\"evidence\":\"saved\",\"changed\":%" YEN_PRI_SIZE ",\"unchanged\":%" PRIu64
                ",\"filtered\":%" PRIu64 ",\"expired\":%" PRIu64 ",",
                w->seen, y->count - w->seen, x->count - y->count - lost, lost);
         if (game)
@@ -520,7 +530,7 @@ static bool expired(void *ctx) {
 }
 // Behavioral evidence lives outside the editable session namespace.
 static void behavior_path(char path[1050], const char *dir, const char *name, size_t slot) {
-    snprintf(path, 1050, "%s/yen-%s.b%zu.yen", dir, name, slot);
+    snprintf(path, 1050, "%s/yen-%s.b%" YEN_PRI_SIZE ".yen", dir, name, slot);
 }
 static int load_frame(const char *path, const char *name, size_t slot, State *state,
                       Checkpoint *cp) {
@@ -583,8 +593,8 @@ static int capture(const Args *a, Work *w, const State *prior, size_t limit) {
 }
 static void coverage(const State *s, const Checkpoint *cp) {
     bool partial = equal(cp->event, "partial");
-    printf("\"coverage\":\"%s\",\"retained\":%zu,\"excluded\":", partial ? "partial" : "complete",
-           s->set.count);
+    printf("\"coverage\":\"%s\",\"retained\":%" YEN_PRI_SIZE ",\"excluded\":",
+           partial ? "partial" : "complete", s->set.count);
     if (partial && s->h.version >= 2)
         printf("null");
     else
@@ -710,7 +720,7 @@ static int record(const Args *a, Work *w, const char *dir, const char *name, con
     Checkpoint cp = {.slot = trace->count + 1};
     strcpy(cp.session, name);
     if (amount)
-        snprintf(cp.event, sizeof cp.event, "%s_%zu", event, amount);
+        snprintf(cp.event, sizeof cp.event, "%s_%" YEN_PRI_SIZE, event, amount);
     else
         strcpy(cp.event, event);
     char path[1050];
@@ -719,8 +729,9 @@ static int record(const Args *a, Work *w, const char *dir, const char *name, con
         return TIMEOUT;
     e = yen_checkpoint(path, &w->next, &cp);
     if (!e && !a->quiet)
-        printf("\"frame\":%zu,\"retained\":%zu,\"expired\":%zu", trace->count + 1,
-               w->next.set.count, w->next.invalidated_candidates);
+        printf("\"frame\":%" YEN_PRI_SIZE ",\"retained\":%" YEN_PRI_SIZE
+               ",\"expired\":%" YEN_PRI_SIZE,
+               trace->count + 1, w->next.set.count, w->next.invalidated_candidates);
     return e;
 }
 static void suggest(const Trace *trace) {
@@ -771,18 +782,20 @@ static int summarize(const Args *a, Trace *trace, Work *w) {
         suggest(trace);
         return OK;
     }
-    printf(",\"expired\":%zu,\"groups\":{", n ? frames[0]->count - frames[n - 1]->count : 0);
+    printf(",\"expired\":%" YEN_PRI_SIZE ",\"groups\":{",
+           n ? frames[0]->count - frames[n - 1]->count : 0);
     const char *const labels[] = {"stable",  "increasing",   "decreasing",
                                   "inverse", "synchronized", "mixed"};
     for (size_t i = 0; i < BEHAVIOR_COUNT; i++)
-        printf("%s\"%s\":%zu", i ? "," : "", labels[i], b->counts[i]);
+        printf("%s\"%s\":%" YEN_PRI_SIZE, i ? "," : "", labels[i], b->counts[i]);
     printf("},\"events\":[");
     for (size_t i = 1; i < n; i++) {
         const Event *ev = &b->events[i];
         printf("%s{\"reported\":\"%s\"", i == 1 ? "" : ",", actions[ev->action]);
         if (ev->amount)
             printf(",\"amount\":%" PRIu32, ev->amount);
-        printf(",\"up\":%zu,\"down\":%zu,\"support\":%zu,\"inverse\":%zu,\"contradictions\":%zu}",
+        printf(",\"up\":%" YEN_PRI_SIZE ",\"down\":%" YEN_PRI_SIZE ",\"support\":%" YEN_PRI_SIZE
+               ",\"inverse\":%" YEN_PRI_SIZE ",\"contradictions\":%" YEN_PRI_SIZE "}",
                ev->up, ev->down, ev->support, ev->inverse, ev->contradictions);
     }
     printf("]");
@@ -790,10 +803,11 @@ static int summarize(const Args *a, Trace *trace, Work *w) {
 }
 static void print_check(Check check, size_t n, const char *uniqueness) {
     const char *labels[] = {"inconclusive", "consistent", "contradicted", "overflow"};
-    printf("\"verdict\":\"%s\",\"fit_frames\":%zu,\"holdout\":%zu,\"uniqueness\":\"%s\"",
+    printf("\"verdict\":\"%s\",\"fit_frames\":%" YEN_PRI_SIZE ",\"holdout\":%" YEN_PRI_SIZE
+           ",\"uniqueness\":\"%s\"",
            labels[check.verdict], n - 1, n, uniqueness);
     if (check.frame)
-        printf(",\"first_issue\":%zu", check.frame);
+        printf(",\"first_issue\":%" YEN_PRI_SIZE, check.frame);
 }
 static int missing_operand(const Args *a, const Trace *trace, Work *w,
                            const Candidates *const *frames, const Series *balance,
@@ -845,13 +859,16 @@ static int missing_operand(const Args *a, const Trace *trace, Work *w,
                                            : "within_capture");
     printf(",");
     coverage(&trace->frames[0], &trace->base);
-    printf(",\"expired\":%zu,\"truncated\":%s,\"examined\":%zu,\"missing\":\"%s\",\"computed\":[",
+    printf(",\"expired\":%" YEN_PRI_SIZE ",\"truncated\":%s,\"examined\":%" YEN_PRI_SIZE
+           ",\"missing\":\"%s\",\"computed\":[",
            lost, truncated ? "true" : "false", count, missing_earned ? "earned" : "spent");
     for (size_t i = 0; i < n; i++)
         printf("%s%" PRId32, i ? "," : "", expected.value[i]);
-    printf("],\"holdout_rejections\":%zu,\"survivors\":%zu,\"observed_ids\":[", failed, survivors);
+    printf("],\"holdout_rejections\":%" YEN_PRI_SIZE ",\"survivors\":%" YEN_PRI_SIZE
+           ",\"observed_ids\":[",
+           failed, survivors);
     for (size_t i = 0; i < survivors && i < EXPLANATION_LIMIT; i++)
-        printf("%s%zu", i ? "," : "", ids[i]);
+        printf("%s%" YEN_PRI_SIZE, i ? "," : "", ids[i]);
     printf("]");
     return OK;
 }
@@ -915,13 +932,15 @@ static int discover(const Args *a, const Trace *trace, Work *w) {
                                           : "unknown",
            n ? stops[result.stop] : "missing_baseline",
            result.stop >= CANDIDATE_CAP ? "true" : "false");
-    printf(",\"expired\":%zu,\"examined\":%zu,\"pairs_checked\":%zu,\"holdout_rejections\":%zu,"
-           "\"survivors\":%zu,\"explanations\":[",
+    printf(",\"expired\":%" YEN_PRI_SIZE ",\"examined\":%" YEN_PRI_SIZE
+           ",\"pairs_checked\":%" YEN_PRI_SIZE ",\"holdout_rejections\":%" YEN_PRI_SIZE ","
+           "\"survivors\":%" YEN_PRI_SIZE ",\"explanations\":[",
            lost, result.examined, result.pairs, result.rejected, result.survivors);
     for (size_t i = 0; i < result.survivors && i < EXPLANATION_LIMIT; i++) {
         const Explanation *e = &result.examples[i];
-        printf("%s{\"earned_id\":%zu,\"spent_id\":%zu,\"earned\":%" PRId32 ",\"spent\":%" PRId32
-               ",\"validation_balance\":%" PRId32 ",\"validation_frame\":%zu}",
+        printf("%s{\"earned_id\":%" YEN_PRI_SIZE ",\"spent_id\":%" YEN_PRI_SIZE
+               ",\"earned\":%" PRId32 ",\"spent\":%" PRId32 ",\"validation_balance\":%" PRId32
+               ",\"validation_frame\":%" YEN_PRI_SIZE "}",
                i ? "," : "", e->earned_id, e->spent_id, e->earned, e->spent, e->validation, n);
     }
     printf("]");
@@ -969,7 +988,7 @@ static int forget(const Args *a, const char *dir, const char *name) {
         removed++;
     }
     if (!a->quiet)
-        printf("\"removed\":%zu", removed);
+        printf("\"removed\":%" YEN_PRI_SIZE, removed);
     return OK;
 }
 static int search(const Args *a, Work *w, const char *path, bool refine) {
@@ -1083,11 +1102,11 @@ static int observe(const Args *a, Work *w, uint64_t pid, const byte *expected, O
             return e;
         printf("\"pid\":%" PRIu64 ",\"type\":\"%s\",", w->old.h.id.pid, w->q.type->name);
     }
-    printf("\"observation\":{\"outcome\":\"%s\",\"samples\":%zu,"
-           "\"gaps\":%zu,\"elapsed_ms\":%" PRIu64,
+    printf("\"observation\":{\"outcome\":\"%s\",\"samples\":%" YEN_PRI_SIZE ","
+           "\"gaps\":%" YEN_PRI_SIZE ",\"elapsed_ms\":%" PRIu64,
            o->outcome, o->samples, o->gaps, o->elapsed);
     if (o->stable_for)
-        printf(",\"stable_for_ms\":%zu", o->stable_for);
+        printf(",\"stable_for_ms\":%" YEN_PRI_SIZE, o->stable_for);
     else
         printf(",\"expected\":\"%s\"", before);
     if (e)
@@ -1200,7 +1219,8 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
             e = yen_game_edit(game, pid, &w->old, &expected, &replacement, dry, restore, &receipt);
         if (e) {
             if (receipt.attempted && !a->quiet)
-                printf("\"mutation\":\"uncertain\",\"requested_bytes\":%zu,\"bytes_reported\":%zu",
+                printf("\"mutation\":\"uncertain\",\"requested_bytes\":%" YEN_PRI_SIZE
+                       ",\"bytes_reported\":%" YEN_PRI_SIZE,
                        q->width, receipt.reported);
             return e;
         }
@@ -1210,16 +1230,18 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
                    w->old.h.id.pid, q->type->name, before, after, dry ? "false" : "true");
         if (peers) {
             const Observation *o = &report.window;
-            printf(",\"propagation\":{\"target\":%zu,\"count\":%zu,\"outcome\":\"%s\","
-                   "\"samples\":%zu,\"gaps\":%zu,\"elapsed_ms\":%" PRIu64,
+            printf(",\"propagation\":{\"target\":%" YEN_PRI_SIZE ",\"count\":%" YEN_PRI_SIZE
+                   ",\"outcome\":\"%s\","
+                   "\"samples\":%" YEN_PRI_SIZE ",\"gaps\":%" YEN_PRI_SIZE
+                   ",\"elapsed_ms\":%" PRIu64,
                    report.target, w->next.set.count, dry ? "preview" : o->outcome, o->samples,
                    o->gaps, o->elapsed);
             if (report.error)
                 printf(",\"error_code\":\"%s\"", errors[report.error]);
             printf(",\"rows\":[");
             for (size_t i = 0; o->samples && i < w->next.set.count; i++) {
-                printf("%s{\"candidate\":%zu,\"matched_last\":%s", i ? "," : "", i + 1,
-                       report.last[i] ? "true" : "false");
+                printf("%s{\"candidate\":%" YEN_PRI_SIZE ",\"matched_last\":%s", i ? "," : "",
+                       i + 1, report.last[i] ? "true" : "false");
                 if (report.seen[i])
                     printf(",\"first_ms\":%" PRIu64, report.first_ms[i]);
                 putchar('}');
@@ -1274,7 +1296,7 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
     if (get(a, "as"))
         printf("\"session\":\"%s\",", get(a, "as"));
     if (ordinal)
-        printf("\"candidate\":%zu,", ordinal);
+        printf("\"candidate\":%" YEN_PRI_SIZE ",", ordinal);
     return game_page(w, &w->next);
 }
 
@@ -1414,11 +1436,11 @@ static int run(const Args *a, Work *w) {
             strcpy(cp.session, name);
             if (event)
                 strcpy(cp.event, event);
-            snprintf(path, sizeof path, "%s/yen-%s.%zu.yen", dir, name, slot);
+            snprintf(path, sizeof path, "%s/yen-%s.%" YEN_PRI_SIZE ".yen", dir, name, slot);
             e = yen_checkpoint(path, &w->old, &cp);
             if (!e && !a->quiet)
-                printf("\"session\":\"%s\",\"slot\":%zu,\"total_matches\":%" PRIu64, name, slot,
-                       h->count);
+                printf("\"session\":\"%s\",\"slot\":%" YEN_PRI_SIZE ",\"total_matches\":%" PRIu64,
+                       name, slot, h->count);
             return e;
         }
         if (del) {
