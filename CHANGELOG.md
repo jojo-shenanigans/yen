@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 · Local development
+
+- Select one unchanged numeric game checkpoint row by ordinal in a fresh fork.
+  Existing write, restore and guarded-session restrictions still apply.
+
 ## 1.0.0 · Stable agent tooling
 
 - Define the 1.x CLI, JSON v1 and session compatibility contract (JOJ-688).
