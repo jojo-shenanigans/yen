@@ -22,7 +22,7 @@ if os.environ.get('GITHUB_ACTIONS') == 'true':
 prefix = Path(f'dist/yen-{version}')
 prefix.parent.mkdir(exist_ok=True)
 checksums = []
-skill = ['skills/yen/SKILL.md', *['skills/yen/references/' + name + '.md'
+skill = ['skills/yen/SKILL.md', 'skills/yen/scripts/yen_client.py', *['skills/yen/references/' + name + '.md'
          for name in ('commands', 'crossover', 'errors', 'sources', 'workflows')]]
 docs = ['README.md', 'LICENSE', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md',
         'THIRD_PARTY_NOTICES.md', 'AGENTS.md', 'docs/banner.png', 'schemas/response.json',

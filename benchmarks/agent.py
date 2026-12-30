@@ -1,5 +1,6 @@
 """Offline native replay. Optional token counts use a pinned local vocabulary."""
 import argparse
+import runpy
 import json
 import subprocess
 import sys
@@ -52,27 +53,8 @@ def extended(case, directory, call):
     return 'consistent', pair['earned'], pair['spent']
 
 
-def compatible(doc, version, live=False):
-    if not isinstance(doc, dict) or doc.get('schema_version') != 1 or doc.get('ok') is not True:
-        return False
-    r = doc.get('result')
-    if not isinstance(r, dict):
-        return False
-    if (doc.get('command') != 'doctor' or r.get('version') != version
-            or r.get('cwd', '') is not None or r.get('session_access') is not True
-            or not r.get('platform') or not r.get('arch')):
-        return False
-    if live and (r['platform'], r['arch']) != ('windows', 'x86_64'):
-        return False
-    commands = r.get('commands')
-    versions = r.get('session_versions')
-    sources = r.get('sources')
-    if (not isinstance(commands, list) or not all(c in commands for c in ('scan', 'refine'))
-            or not isinstance(versions, list) or (3 if live else 1) not in versions
-            or not isinstance(sources, list)):
-        return False
-    return any(isinstance(s, dict) and s.get('kind') == ('runtime' if live else 'dump') and s.get('available') is True
-               and (not live or s.get('game_scan') is True) for s in sources)
+client = runpy.run_path(str(ROOT / 'skills/yen/scripts/yen_client.py'))
+compatible = client['compatible']
 
 
 def decision(doc):

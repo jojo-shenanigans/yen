@@ -180,3 +180,33 @@ child RSS, excluding other Wine processes. Timing and RSS vary by host and
 are diagnostic. Turns count scripted user inputs, one per task or six reported
 balances. The harness checks observed outcomes, access and write calls rather
 than predicting how a particular model will behave.
+
+## Sequential Wine agent workflow
+
+Use the launcher and bottle from [compatibility](compatibility.md) with the
+production CLI build and test sandbox.
+
+```sh
+python3 benchmarks/agent_live.py "$CX_WINE" --bottle "$BOTTLE" \
+  "$PWD/build-win/yen.exe" "$PWD/build-win/yen-sandbox.exe"
+```
+
+The [skill client](../skills/yen/scripts/yen_client.py) runs doctor first.
+The benchmark waits for each response, checks the PID and decision, then
+uses the fixture's known unchanged observation for refinement. It runs the
+dense and sparse pairs in private sessions and compares all four JSON
+responses across modes. It alternates mode order and discards one warm-up
+pair. Each row shows seven-trial medians in ms on CrossOver Preview 20260702,
+Games bottle, macOS 26.6.2, Apple M5 Max, Zig 0.14.1 Windows x64 -O2.
+
+| Run | Launch mode | Doctor | Four requests | Total including exit | Total range |
+|---|---|---:|---:|---:|---:|
+| 1 | Separate | 295.348 | 1372.068 | 1670.627 | 1654.954–1715.014 |
+| 1 | Persistent | 290.798 | 181.825 | 478.592 | 469.252–486.752 |
+| 2 | Separate | 291.038 | 1368.310 | 1657.685 | 1642.190–1689.656 |
+| 2 | Persistent | 290.396 | 182.145 | 476.296 | 471.403–481.549 |
+
+Doctor pays for the first process launch in both modes. The four-request
+column excludes preflight and final persistent shutdown. Total includes
+both. Medians are independent. The earlier queued benchmark omitted doctor.
+These scripted runs exclude model latency, player input and cold bottle startup.
