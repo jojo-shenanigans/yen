@@ -211,6 +211,9 @@ bool yen_scan(const Query *q, Buffer buf, const Candidates *old, Candidates *out
         return false;
     size_t prior = 0;
     size_t iterations = 0;
+    // Integer literals already have the requested byte order. Equality needs no decoding.
+    bool exact_integer =
+        !old && !q->aob && q->op == EQ && (q->type->kind == SIGNED || q->type->kind == UNSIGNED);
     out->count = 0;
     for (size_t i = q->start; i <= q->end && q->width <= q->end - i;) {
         const byte *p = buf.data + i;
@@ -220,7 +223,12 @@ bool yen_scan(const Query *q, Buffer buf, const Candidates *old, Candidates *out
             const byte *before = old           ? old->values + prior++ * q->width
                                  : q->previous ? q->previous + i
                                                : NULL;
-            if (q->aob ? yen_match(&q->low, p, buf.size - i) : yen_compare(q, p, before)) {
+            bool match;
+            if (exact_integer)
+                match = *p == q->low.data[0] && !memcmp(p, q->low.data, q->width);
+            else
+                match = q->aob ? yen_match(&q->low, p, buf.size - i) : yen_compare(q, p, before);
+            if (match) {
                 if (out->bits)
                     out->bits[i / 8] |= (byte)(1u << (i % 8));
                 if (out->values)

@@ -27,7 +27,34 @@ static void test_sparse_discovery(void) {
     assert(d.stop == NEED_EVENTS && !d.survivors);
     assert(!yen_discover(frames, 4, true, events, &balances, 3, DISCOVERY_MAX + 1, NULL, NULL, &d));
 }
+static void test_integer_scan(void) {
+    for (size_t t = 0; t < 8; t++) {
+        for (int big = 0; big <= 1; big++) {
+            byte data[32] = {0}, bits[4] = {0}, values[32] = {0};
+            Query q = {.type = &yen_types[t],
+                       .width = yen_types[t].size,
+                       .big = big != 0,
+                       .op = EQ,
+                       .step = 1,
+                       .start = 1,
+                       .end = sizeof data};
+            assert(yen_parse(q.type, q.big, q.type->kind == SIGNED ? "-2" : "129", &q.low));
+            memcpy(data + 1, q.low.data, q.width);
+            memcpy(data + 11, q.low.data, q.width);
+            data[11 + q.width - 1] ^= 1;
+            memcpy(data + sizeof data - q.width, q.low.data, q.width);
+            Candidates out = {bits, values, 0};
+            assert(yen_scan(&q, (Buffer){data, sizeof data}, NULL, &out, NULL, NULL));
+            assert(out.count == 2 && !memcmp(values, q.low.data, q.width) &&
+                   !memcmp(values + q.width, q.low.data, q.width));
+            for (size_t i = 1; i <= sizeof data - q.width; i++)
+                assert(yen_selected(&out, i) == yen_compare(&q, data + i, NULL));
+        }
+    }
+}
+
 int main(void) {
+    test_integer_scan();
     test_sparse_discovery();
     uint64_t neighbor;
     assert(!yen_relative((Location){UINT64_MAX - 7, 4096}, 4, &neighbor));
