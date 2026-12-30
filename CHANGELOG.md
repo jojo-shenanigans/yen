@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0 · Local development
+
+- Run `yen --persistent` to reuse one process across sequential requests.
+  The [pipe protocol](docs/json.md) accepts tab-separated arguments and
+  returns one schema 1 JSON response per complete line. One-shot commands
+  remain available.
+- Use the [agent client](skills/yen/references/crossover.md) for repeated
+  Wine scans. Wait for each response before sending dependent commands.
+  If a response is lost, verify state before retrying an edit.
+- Speed up initial integer equality scans and reduce memory reads during
+  refinement by limiting each read to the last candidate in its batch.
+  See the [synthetic benchmarks](docs/performance.md).
+
 ## 1.3.0 · Local development
 
 - Report observed `earned`, `spent` and `validation_balance` from the same
