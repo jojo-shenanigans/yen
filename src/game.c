@@ -249,6 +249,24 @@ static int initial(HANDLE process, Query q, Batch *batch, byte *buffer) {
     return OK;
 }
 
+static size_t refine_span(const Location *locations, size_t count, size_t width, size_t available) {
+    size_t limit = (available < CHUNK ? available : CHUNK) - width;
+    uint64_t start = locations[0].address;
+    if (count == 1 || locations[1].address - start > limit)
+        return width;
+
+    // Trim the unused tail without walking dense candidates twice or adding remote calls.
+    size_t low = 2, high = count;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        if (locations[mid].address - start <= limit)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return (size_t)(locations[low - 1].address - start) + width;
+}
+
 static int narrow(HANDLE process, const Query *q, const State *old, Batch *batch, byte *buffer) {
     const Location *locations = (const Location *)old->set.bits;
     uint64_t end = 0;
@@ -266,9 +284,8 @@ static int narrow(HANDLE process, const Query *q, const State *old, Batch *batch
                 batch->state->invalidated_candidates++;
                 continue;
             }
-            size_t size = info.RegionSize - (loc.address - (uintptr_t)info.BaseAddress);
-            if (size > CHUNK)
-                size = CHUNK;
+            size_t available = info.RegionSize - (loc.address - (uintptr_t)info.BaseAddress);
+            size_t size = refine_span(locations + i, old->set.count - i, q->width, available);
             SIZE_T got = 0;
             if (!ReadProcessMemory(process, address, buffer, size, &got) || got != size)
                 return INCOMPLETE;

@@ -8,7 +8,15 @@ invalidated means 2 filtered. If all expired, check process and allocation lifet
 If valid candidates failed the filter, revisit timing, bounds and type. Stop on zero
 or stale identity. Never treat saved matches as a current read.
 
-Append --json to every invocation. Use COMMAND --help to list options. --quiet suppresses successful output and conflicts with --json. --no-color is accepted. There is no color by default.
+For repeated calls, check `result.persistent` in capabilities. If true, launch
+`yen --persistent` with private pipes. Validate each argument before joining
+with tabs. Reject empty arguments and control characters, including tabs and
+newlines. Send one UTF-8 line ending in LF, flush and read one JSON line.
+No shell quoting or escaping applies. Limit each request to 96 arguments
+and 16,384 bytes before LF. Stop on errors and close stdin to exit. Never
+queue dependent edits or retry a missing response automatically.
+
+For single commands, append --json to every invocation. Use COMMAND --help to list options. --quiet suppresses successful output and conflicts with --json. --no-color is accepted. There is no color by default.
 
 - inspect takes --input FILE or the runtime group. snapshot also requires --output NEW.
 - read requires --type T --offset N. write adds --expect OLD --value NEW --output NEWFILE. restore replaces --value with --original FILE. Both support --dry-run and optional --source dump. Explicit runtime ranges are read-only.

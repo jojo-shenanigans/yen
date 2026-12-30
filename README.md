@@ -6,6 +6,10 @@
 
 See the [1.x compatibility contract](docs/json.md) before automating edits.
 
+For repeated calls under Wine, launch `yen.exe --persistent` once. Send one
+tab-separated argument list per line and read one JSON response before sending
+the next request. See the [pipe protocol](docs/json.md).
+
 ## Which 100 is your health?
 
 Your current health and maximum health both start at **100**. Take a hit and only one drops to **75**.

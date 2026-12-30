@@ -130,6 +130,7 @@
         "writable": {"type":"boolean"},
         "snapshot": {"type":"boolean"},
         "commands": {"type":"array"},
+        "persistent": {"type":"boolean"},
         "types": {"type":"array"},
         "operators": {"type":"array"},
         "sessions": {"type":"array"},

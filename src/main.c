@@ -9,6 +9,8 @@
 #include <string.h>
 #include <time.h>
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 #define PLATFORM "windows"
 #define LIVE "true"
@@ -211,7 +213,7 @@ static void capabilities(const Args *a, const char *dir) {
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++)
         printf("%s\"%s%s\"", i ? "," : "",
                includes(SESSION_COMMANDS, commands[i].name) ? "session " : "", commands[i].name);
-    printf("],\"types\":[");
+    printf("],\"persistent\":true,\"types\":[");
     for (int i = 0; i < 12; i++)
         printf("%s\"%s\"", i ? "," : "", yen_types[i].name);
     printf("],\"operators\":[");
@@ -1323,6 +1325,7 @@ static int run(const Args *a, Work *w) {
                 return OK;
             if (equal(cmd, "help")) {
                 puts("yen " YEN_VERSION " | use yen COMMAND --help for options");
+                puts("  --persistent (tab-separated requests on stdin, JSON lines on stdout)");
                 for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
                     printf("  %s%s\n",
                            includes(SESSION_COMMANDS, commands[i].name) ? "session " : "",
@@ -1569,6 +1572,55 @@ static int execute(int argc, char **argv) {
     return fflush(stdout) || ferror(stdout) ? INCOMPLETE : e;
 }
 #ifndef YEN_FUZZ
+static int persistent(void) {
+#ifdef _WIN32
+    // Text mode treats Ctrl-Z as EOF and can silently truncate a request.
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1)
+        return IO;
+#endif
+    enum { MAX_LINE = 16384, MAX_ARGS = 96 };
+    char line[MAX_LINE + 1];
+    for (;;) {
+        size_t length = 0;
+        bool invalid = false;
+        int c;
+        while ((c = getchar()) != EOF && c != '\n') {
+            if (length == MAX_LINE || (c < ' ' && c != '\t' && c != '\r'))
+                invalid = true;
+            else
+                line[length++] = (char)c;
+        }
+        if (c == EOF)
+            return ferror(stdin) || invalid || length ? INCOMPLETE : OK;
+        if (length && line[length - 1] == '\r')
+            length--;
+        line[length] = 0;
+        char *args[MAX_ARGS + 2] = {"yen", "--json"};
+        int count = 2;
+        char *field = line;
+        while (!invalid) {
+            char *tab = strchr(field, '\t');
+            if (tab)
+                *tab = 0;
+            if (!*field || strchr(field, '\r') || count == MAX_ARGS + 2) {
+                invalid = true;
+                break;
+            }
+            args[count++] = field;
+            if (!tab)
+                break;
+            field = tab + 1;
+        }
+        if (invalid) {
+            args[2] = "";
+            count = 3;
+        }
+        execute(count, args);
+        if (ferror(stdout))
+            return INCOMPLETE;
+    }
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -1587,14 +1639,16 @@ int main(int argc, char **argv) {
             break;
         WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, argv[i], n, NULL, NULL);
     }
-    int code = i == argc ? execute(argc, argv) : ARGS;
+    int code = ARGS;
+    if (i == argc)
+        code = argc == 2 && equal(argv[1], "--persistent") ? persistent() : execute(argc, argv);
     while (i)
         free(argv[--i]);
     free(argv);
     LocalFree(wide);
     return code;
 #else
-    return execute(argc, argv);
+    return argc == 2 && equal(argv[1], "--persistent") ? persistent() : execute(argc, argv);
 #endif
 }
 #endif
