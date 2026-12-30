@@ -102,6 +102,28 @@ with tempfile.TemporaryDirectory() as directory:
     assert Path(directory, 'initial.bin').read_bytes() == Path(directory, 'reset.bin').read_bytes()
     assert run('version')['version'] == version
     caps = run('capabilities')
+    assert caps['persistent'] is True
+    Path(directory, 'two words.bin').write_bytes(b'\x11\x11')
+    requests = [
+        b'scan\t--input\ttwo words.bin\t--type\tu8\t--value\t17\t--session\tpipe\r',
+        b'version\x00', b'', b'version\t', b'version\t--quiet',
+        b'version\t' + b'--json\t' * 96 + b'--json',
+        b'x' * 16385 + b'version', b'--persistent', b'version\x1a',
+        b'refine\t--input\ttwo words.bin\t--session\tpipe\t--unchanged',
+        b'version',
+    ]
+    proc = subprocess.run([*launcher, exe, '--persistent'], cwd=directory, capture_output=True,
+                          input=b'\n'.join(requests) + b'\nsession\tdelete\t--session\tpipe', timeout=45)
+    assert proc.returncode == 14 and Path(directory, 'yen-pipe.yen').exists(), proc.stderr
+    replies = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert len(replies) == len(requests), replies
+    for reply in replies:
+        if validator:
+            validator.validate(reply)
+    assert all(r['result']['total_matches'] == 2 for r in (replies[0], replies[-2]))
+    assert all(not r['ok'] and r['error']['code'] == 'INVALID_ARGUMENT' for r in replies[1:-2])
+    assert replies[-1]['result']['version'] == version
+    run('session delete --session pipe')
     assert set(range(1, 5)) <= set(caps['session_versions'])
     assert {'scan', 'context', 'session history', 'restore'} <= set(caps['commands'])
     contract = json.loads((root/'tests/contract-0.3.1.json').read_text())

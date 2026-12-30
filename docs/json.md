@@ -199,3 +199,42 @@ Only complete with zero gaps supports a claim about the sampled window.
 An error_code after a verified edit describes a monitoring failure. Keep
 the edit receipt and do not repeat the operation. Errors during transfer
 or read-back retain the existing uncertain mutation contract.
+
+## Persistent mode
+
+If capabilities reports `result.persistent: true`, run `yen --persistent`
+as the sole option. Keep stdin and stdout private to a single trusted client.
+The pipe has the same authority as the CLI, including edits and deletion.
+There is no listening socket. Never forward untrusted lines. Reject empty
+arguments and control characters before serializing each argument array
+to prevent a value from adding another option or command.
+
+Send UTF-8 arguments separated by literal tabs, ending each request with LF
+or CRLF. Spaces are literal. There is no shell parsing, quoting or escaping.
+The limits are 96 nonempty arguments and 16,384 bytes before LF, including
+any CR. JSON is automatic. The following Python example uses a private pipe.
+
+```python
+import json
+import subprocess
+
+with subprocess.Popen(["yen", "--persistent"], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE) as process:
+    for request in [b"version\n", b"doctor\t--no-path\n"]:
+        process.stdin.write(request)
+        process.stdin.flush()
+        reply = json.loads(process.stdout.readline())
+        if not reply["ok"]:
+            raise RuntimeError(reply["error"]["code"])
+    process.stdin.close()
+    process.wait(timeout=10)
+```
+
+Read one flushed schema 1 response per complete request. Each command has
+fresh options, deadlines and target checks. Sessions still use disk. Invalid
+frames return INVALID_ARGUMENT and the next line is independent. An error
+does not cancel queued lines. Check ok before sending a dependent request.
+A clean EOF between requests exits with zero even after command errors.
+A partial final line is discarded with exit 14. If a response is lost,
+verify the resulting state before deciding what to do. Never replay an edit
+automatically.
