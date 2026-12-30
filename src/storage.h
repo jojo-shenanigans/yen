@@ -47,6 +47,7 @@ static inline bool yen_context_type(const Header *h) {
 }
 int yen_game_context(const char *, uint64_t, State *, Context);
 int yen_game(const char *, uint64_t, Query *, const State *, State *, void *);
+int yen_restart_game(const char *, const Identity *, Query *, State *, void *);
 enum { OBSERVE_MIN_MS = 10, OBSERVE_MAX_MS = 60000, OBSERVE_MAX_SAMPLES = 601 };
 typedef struct {
     size_t duration, interval, stable_for, samples, gaps;
@@ -83,11 +84,14 @@ typedef struct {
 } Checkpoint;
 int yen_checkpoint(const char *, State *, Checkpoint *);
 int yen_load_checkpoint(const char *, State *, Checkpoint *);
+uint64_t yen_state_checksum(const State *);
 int yen_store(const char *, State *, bool);
 /* Consumes and closes the stream, including on failure. */
 int yen_decode_session(FILE *, State *, Checkpoint *);
 int yen_fetch(const char *, State *);
+typedef void (*SessionVisitor)(void *, const char *);
 int yen_list(const char *, bool);
+int yen_visit_sessions(const char *, SessionVisitor, void *);
 int yen_delete(const char *, bool checkpoint);
 bool yen_name(const char *);
 uint64_t yen_hash(const byte *, size_t);

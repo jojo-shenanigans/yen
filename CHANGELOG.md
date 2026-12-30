@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0 · Local development
+
+- Enter a value or a relative filter to refine a search. See how many locations
+  were filtered or invalidated, compare a survivor's previous and current values,
+  and get a suggestion for the next observation.
+- Recall commands with Up and Down, complete names with Tab, and disable
+  terminal colors with `--no-color` or `NO_COLOR`.
+- Inspect the active search with `status`, list `sessions`, and `clear` the screen.
+  Use `restart NEW_NAME VALUE` to start another search without replacing the old one.
+
+- Search with familiar command and type aliases. Read match counts and values
+  in plain text or continue using the existing JSON v1 contract.
+- Use `yen --interactive` for an active session, a remembered game process and one level of search undo.
+
 ## 1.4.0 · Local development
 
 - Run `yen --persistent` to reuse one process across sequential requests.

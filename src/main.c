@@ -34,7 +34,7 @@ _Static_assert(_Generic((size_t)0, uint64_t: 1, default: 0), "Expected 64-bit Mi
 #define YEN_PRI_SIZE "zu"
 #endif
 
-enum { PAGE_MAX = 1000 };
+enum { PAGE_MAX = 1000, MAX_OPTIONS = 40 };
 typedef struct {
     const char *name, *options;
 } Command;
@@ -117,7 +117,7 @@ static const char *const advice[] = {
     "Select a single game instance by PID and refine to one candidate."};
 typedef struct {
     const Command *cmd;
-    const char *key[40], *val[40];
+    const char *key[MAX_OPTIONS], *val[MAX_OPTIONS];
     int count;
     bool json, quiet, help;
 } Args;
@@ -148,6 +148,10 @@ static int parse(Args *a, int argc, char **argv) {
         i++;
     }
     const char *name = i < argc ? argv[i++] : "help";
+    if (equal(name, "first-scan"))
+        name = "scan";
+    if (equal(name, "next-scan"))
+        name = "refine";
     if (equal(name, "--help"))
         name = "help";
     if (equal(name, "--version"))
@@ -174,7 +178,7 @@ static int parse(Args *a, int argc, char **argv) {
             a->quiet = true;
             continue;
         }
-        if (!includes(a->cmd->options, k) || get(a, k) || a->count >= 40)
+        if (!includes(a->cmd->options, k) || get(a, k) || a->count >= MAX_OPTIONS)
             return ARGS;
         const char *v = "1";
         if (!includes(" no-path dry-run authorize-propagation unknown changed unchanged increased "
@@ -183,6 +187,14 @@ static int parse(Args *a, int argc, char **argv) {
             if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2))
                 return ARGS;
             v = argv[i];
+        }
+        if (equal(k, "type")) {
+            if (equal(v, "4bytes"))
+                v = "i32";
+            else if (equal(v, "float"))
+                v = "f32";
+            else if (equal(v, "double"))
+                v = "f64";
         }
         a->key[a->count] = k;
         a->val[a->count++] = v;
@@ -235,6 +247,8 @@ typedef struct {
     size_t skip, limit, seen, used;
     size_t timeout;
     double start;
+    bool human;
+    const Identity *restart;
 } Work;
 static double now(void) {
 #ifdef _WIN32
@@ -259,6 +273,13 @@ static bool collect(void *ctx, size_t i, const byte *p) {
     return true;
 }
 static void page(const Work *w, size_t total) {
+    if (w->human) {
+        printf("%" YEN_PRI_SIZE " match%s (%s), showing %" YEN_PRI_SIZE, total,
+               total == 1 ? "" : "es", w->q.type->name, w->used);
+        for (size_t i = 0; i < w->used; i++)
+            printf("\n  0x%-16" PRIx64 "  %s", (uint64_t)w->rows[i].offset, w->rows[i].text);
+        return;
+    }
     printf("\"type\":\"%s\",\"total_matches\":%" PRIu64 ",\"returned_matches\":%" PRIu64
            ",\"complete\":true,"
            "\"truncated\":%s,\"matches\":[",
@@ -469,7 +490,11 @@ static int edit(const Args *a, Work *w) {
                 return e;
         }
     }
-    if (!a->quiet) {
+    if (!a->quiet && !a->json) {
+        printf("0x%" PRIx64 " (%s): %s", offset, q->type->name, before);
+        if (!read)
+            printf(" -> %s (%s)", after, get(a, "dry-run") ? "preview" : "copy verified");
+    } else if (!a->quiet) {
         printf("\"offset\":\"0x%" PRIx64 "\",\"type\":\"%s\",\"value\":\"%s\"", offset,
                q->type->name, read ? before : after);
         if (!read)
@@ -1062,7 +1087,9 @@ static int search(const Args *a, Work *w, const char *path, bool refine) {
     }
     if (!a->quiet) {
         page(w, out->count);
-        if (path)
+        if (path && w->human)
+            printf("\nSession: %s", get(a, "as") ? get(a, "as") : get(a, "session"));
+        else if (path)
             printf(",\"session\":\"%s\"", get(a, "as") ? get(a, "as") : get(a, "session"));
     }
     return OK;
@@ -1076,6 +1103,10 @@ static int game_page(Work *w, const State *state) {
             return CORRUPT;
     }
     page(w, state->set.count);
+    if (w->human) {
+        printf("\nPID: %" PRIu64 " (absolute addresses)", state->h.id.pid);
+        return OK;
+    }
     printf(",\"pid\":%" PRIu64 ",\"addressing\":\"absolute\"", state->h.id.pid);
     return OK;
 }
@@ -1226,6 +1257,11 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
                        q->width, receipt.reported);
             return e;
         }
+        if (!a->quiet && !a->json && !peers && !get(a, "verify-for")) {
+            printf("PID %" PRIu64 " (%s): %s -> %s (%s)", w->old.h.id.pid, q->type->name, before,
+                   after, dry ? "preview" : "verified");
+            return OK;
+        }
         if (!a->quiet)
             printf("\"pid\":%" PRIu64
                    ",\"type\":\"%s\",\"original\":\"%s\",\"value\":\"%s\",\"verified\":%s",
@@ -1275,7 +1311,8 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
         selected.set.count = selected.h.count = 1;
         prior = &selected;
     }
-    int e = yen_game(game, pid, q, prior, &w->next, w);
+    int e = w->restart ? yen_restart_game(game, w->restart, q, &w->next, w)
+                       : yen_game(game, pid, q, prior, &w->next, w);
     if (e)
         return e;
     if (expired(w))
@@ -1293,6 +1330,14 @@ static int game_command(const Args *a, Work *w, const char *path, bool refine, b
     e = yen_store(path, &w->next, refine && !get(a, "as"));
     if (e || a->quiet)
         return e;
+    if (w->human) {
+        printf("Session: %s\n", get(a, "as") ? get(a, "as") : get(a, "session"));
+        if (refine)
+            printf("Invalidated: %" YEN_PRI_SIZE "\n", w->next.invalidated_candidates);
+        if (ordinal)
+            printf("Candidate: %" YEN_PRI_SIZE "\n", ordinal);
+        return game_page(w, &w->next);
+    }
     if (refine)
         printf("\"invalidated_candidates\":%" PRIu64 ",", (uint64_t)w->next.invalidated_candidates);
     if (get(a, "as"))
@@ -1325,6 +1370,9 @@ static int run(const Args *a, Work *w) {
                 return OK;
             if (equal(cmd, "help")) {
                 puts("yen " YEN_VERSION " | use yen COMMAND --help for options");
+                puts("  --interactive [--no-color] (guided searches, active session and undo)");
+                puts("  first-scan = scan, next-scan = refine; 4bytes = i32, float = f32, double = "
+                     "f64");
                 puts("  --persistent (tab-separated requests on stdin, JSON lines on stdout)");
                 for (size_t i = 1; i < sizeof commands / sizeof *commands; i++)
                     printf("  %s%s\n",
@@ -1468,6 +1516,20 @@ static int run(const Args *a, Work *w) {
         if (checking && !get(a, "game") && !get(a, "input") && !get(a, "source") &&
             !get(a, "pid") && !get(a, "base") && !get(a, "length") && !get(a, "timeout"))
             return health(a, w, false);
+        if (show && !a->json && !a->quiet) {
+            printf("Session: %s (%s)\nSaved matches: %" PRIu64
+                   " | Filter: %s | Alignment: %" PRIu64,
+                   name, q->type->name, h->count, yen_ops[h->op], h->step);
+            if (h->version >= 2)
+                printf("\nGame PID: %" PRIu64 " | Birth: %" PRIu64 "%s", h->id.pid, h->id.birth,
+                       h->version == 4 ? " (guarded)" : "");
+            else
+                printf("\n%s: [%" PRIu64 ", %" PRIu64 ") | Fingerprint: %016" PRIx64
+                       "\nCreated: %" PRIu64 " | Updated: %" PRIu64,
+                       h->id.pid ? "Runtime" : "Dump", h->start, h->end, h->hash, h->created,
+                       h->updated);
+            return OK;
+        }
         if (show && h->version >= 2) {
             if (!a->quiet && h->version == 4)
                 printf("\"guarded\":true,");
@@ -1536,18 +1598,171 @@ static int run(const Args *a, Work *w) {
         return edit(a, w);
     return search(a, w, name ? path : NULL, refine);
 }
-static int execute(int argc, char **argv) {
+enum { MAX_LINE = 16384, MAX_ARGS = 96 };
+typedef struct {
+    char name[49], game[MAX_LINE + 1], pid[21];
+    State prior;
+    uint64_t expected;
+    Header active;
+    bool color, terminal;
+    Row single;
+} Console;
+
+static void console_matches(Console *console, const State *state) {
+    const Header *h = &state->h;
+    console->active = *h;
+    if (h->count != 1)
+        return;
+    Row *row = &console->single;
+    if (h->version >= 2)
+        row->offset = ((const Location *)state->set.bits)->address;
+    else {
+        size_t offset = h->start;
+        while (offset < h->end && !state->set.bits[offset / 8])
+            offset = (offset / 8 + 1) * 8;
+        while (offset < h->end && !yen_selected(&state->set, offset))
+            offset++;
+        row->offset = offset;
+    }
+    Query q = {.type = yen_types + h->type, .width = h->width, .big = h->big != 0};
+    if (!yen_format(&q, state->set.values, row->text))
+        strcpy(row->text, "invalid");
+}
+
+static const char *tint(const Console *console, const char *code) {
+    return console && console->color ? code : "";
+}
+
+static void hint(const Console *console) {
+    if (!console->name[0])
+        puts("Start with first-scan or use NAME to resume a saved session.");
+    else if (!console->active.count)
+        puts(console->prior.h.version
+                 ? "No matches. Try undo or start a new search."
+                 : "No matches. Check the type and value, then start a new search.");
+    else if (console->active.count == 1)
+        puts("One candidate. Confirm it follows another change before relying on it.");
+    else if (console->game[0])
+        puts("Change the value in the game, then enter a number, changed or decreased.");
+    else if (console->active.version >= 2)
+        puts("Reconnect with next-scan --game Game.exe and a filter.");
+    else if (console->active.id.pid)
+        puts("Repeat the runtime range with next-scan and a filter.");
+    else
+        puts("Try decreased --input FILE with the next snapshot.");
+}
+
+static void feedback(const Console *console, const State *next) {
+    const State *old = &console->prior;
+    uint64_t removed = old->h.count - next->h.count;
+    printf("\n%" PRIu64 " filtered out, %" YEN_PRI_SIZE " invalidated, %s%" PRIu64 " remaining%s",
+           removed - next->invalidated_candidates, next->invalidated_candidates,
+           tint(console, "\033[36m"), next->h.count, tint(console, "\033[0m"));
+    if (next->h.count != 1)
+        return;
+    size_t index = 0, offset = console->single.offset;
+    if (old->h.version >= 2) {
+        const Location *locations = (const Location *)old->set.bits;
+        while (index < old->set.count && locations[index].address != offset)
+            index++;
+    } else {
+        for (size_t i = 0; i < offset / 8; i++)
+            for (unsigned bits = old->set.bits[i]; bits; bits &= bits - 1)
+                index++;
+        for (size_t i = offset - offset % 8; i < offset; i++)
+            if (yen_selected(&old->set, i))
+                index++;
+    }
+    Query q = {.type = yen_types + old->h.type, .width = old->h.width, .big = old->h.big != 0};
+    char previous[YEN_TEXT];
+    if (index < old->set.count && yen_format(&q, old->set.values + index * q.width, previous))
+        printf("\n0x%" PRIx64 " | Previous: %s | Current: %s%s%s", (uint64_t)offset, previous,
+               tint(console, "\033[32m"), console->single.text, tint(console, "\033[0m"));
+}
+
+static void clear_undo(Console *console) {
+    free(console->prior.set.bits);
+    free(console->prior.set.values);
+    console->prior = (State){0};
+}
+
+static int console_options(Console *console, Args *a, const char *cmd) {
+    if (a->json || a->quiet || get(a, "dir") || !includes(" scan refine matches show help ", cmd))
+        return ARGS;
+    if (a->help || equal(cmd, "help"))
+        return OK;
+    if (a->count + 3 > MAX_OPTIONS)
+        return ARGS;
+    if (!get(a, "session")) {
+        if (!console->name[0])
+            return SESSION;
+        a->key[a->count] = "session";
+        a->val[a->count++] = console->name;
+    }
+    if (equal(cmd, "refine") && console->game[0] && equal(get(a, "session"), console->name) &&
+        !get(a, "game") && !get(a, "input") && !get(a, "source") && !get(a, "base") &&
+        !get(a, "length")) {
+        a->key[a->count] = "game";
+        a->val[a->count++] = console->game;
+        if (!get(a, "pid")) {
+            a->key[a->count] = "pid";
+            a->val[a->count++] = console->pid;
+        }
+    }
+    return OK;
+}
+
+static int execute(int argc, char **argv, Console *console) {
     Args a = {0};
     Work w = {0};
     w.start = now();
-    int e = parse(&a, argc, argv);
+    if (console && argc >= 2 && equal(argv[1], "restart")) {
+        w.restart = &console->active.id;
+        argv[1] = "scan";
+    }
+    bool selecting = console && argc == 3 && equal(argv[1], "use") && yen_name(argv[2]);
+    char *show[] = {"yen", "session", "show", "--session", selecting ? argv[2] : NULL};
+    int e = selecting ? parse(&a, 5, show) : parse(&a, argc, argv);
     const char *cmd = a.cmd ? a.cmd->name : "invalid";
+    if (console) {
+        if (!e)
+            e = console_options(console, &a, cmd);
+        a.json = false;
+    }
+    w.human = !a.json && includes(" scan refine matches compare aob fork ", cmd);
     if (a.json)
         printf("{\"schema_version\":1,\"command\":\"%s\",", cmd);
     if (!e) {
         if (a.json)
             printf("\"result\":{");
         e = run(&a, &w);
+        if (!e && selecting) {
+            if (!equal(console->name, argv[2])) {
+                clear_undo(console);
+                console->game[0] = 0;
+                strcpy(console->name, argv[2]);
+            }
+            console_matches(console, &w.old);
+        }
+        if (!e && console && !a.help && includes(" scan refine ", cmd)) {
+            console_matches(console, &w.next);
+            const char *name = get(&a, "session");
+            clear_undo(console);
+            if (name != console->name)
+                strcpy(console->name, name);
+            const char *game = get(&a, "game");
+            if (game != console->game)
+                snprintf(console->game, sizeof console->game, "%s", game ? game : "");
+            snprintf(console->pid, sizeof console->pid, "%" PRIu64, w.next.h.id.pid);
+            if (equal(cmd, "refine")) {
+                console->expected = yen_state_checksum(&w.next);
+                console->prior = w.old;
+                w.old = (State){0};
+                feedback(console, &w.next);
+            }
+            putchar('\n');
+            hint(console);
+        }
 
         if (a.json)
             printf("},");
@@ -1558,9 +1773,14 @@ static int execute(int argc, char **argv) {
             printf(",\"error\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":%s}", errors[e],
                    advice[e], e == TIMEOUT || e == UNAVAILABLE ? "true" : "false");
         puts("}");
-    } else if (e)
-        fprintf(stderr, "%s: %s\n", errors[e], advice[e]);
-    else if (!a.quiet)
+    } else if (e) {
+        fprintf(stderr, "%s%s: %s%s\n", tint(console, "\033[31m"), errors[e], advice[e],
+                tint(console, "\033[0m"));
+        if (console && e == STALE)
+            puts("Check the source. After a game restart, use first-scan with a new session name.");
+        else if (console && e == SESSION)
+            puts("Use sessions to check saved names. A new scan requires an unused name.");
+    } else if (!a.quiet)
         putchar('\n');
     free(w.rows);
     free(w.src.data);
@@ -1572,15 +1792,181 @@ static int execute(int argc, char **argv) {
     return fflush(stdout) || ferror(stdout) ? INCOMPLETE : e;
 }
 #ifndef YEN_FUZZ
-static int persistent(void) {
+static int undo(Console *console) {
+    if (!console->prior.h.version)
+        return SESSION;
+    char path[64];
+    snprintf(path, sizeof path, "./yen-%s.yen", console->name);
+    State current = {0};
+    int e = yen_fetch(path, &current);
+    if (!e && yen_state_checksum(&current) != console->expected)
+        e = STALE;
+    free(current.set.bits);
+    free(current.set.values);
+    if (!e)
+        e = yen_store(path, &console->prior, true);
+    if (!e) {
+        console_matches(console, &console->prior);
+        clear_undo(console);
+        puts("Restored the previous search. Use matches to see saved values.");
+        hint(console);
+    }
+    return e;
+}
+
+static void print_session(void *ctx, const char *name) {
+    Console *console = ctx;
+    printf("%s %s\n", equal(name, console->name) ? "*" : " ", name);
+}
+
+static void status(const Console *console) {
+    if (console->name[0]) {
+        const Header *h = &console->active;
+        printf("Session: %s | Type: %s | Filter: %s | Saved matches: %" PRIu64 "\n", console->name,
+               yen_types[h->type].name, yen_ops[h->op], h->count);
+        if (h->version >= 2)
+            printf("Game: %s | PID: %" PRIu64 "\n",
+                   console->game[0] ? console->game : "not selected", h->id.pid);
+        else
+            printf("Source: %s\n", h->id.pid ? "runtime range" : "file");
+        if (h->count == 1)
+            printf("Saved: 0x%" PRIx64 " = %s\n", (uint64_t)console->single.offset,
+                   console->single.text);
+        printf("Undo: %s\n", console->prior.h.version ? "available" : "unavailable");
+    }
+    hint(console);
+}
+
+static void restart(Console *console, int count, char **args) {
+    const Header *h = &console->active;
+    bool game = console->game[0] != 0;
+    if (!console->name[0] ||
+        (game ? count != 4 : count != 6 || !equal(args[4], "--input") || h->id.pid) ||
+        !yen_name(args[2]) || equal(console->name, args[2])) {
+        fputs(
+            "Use restart NEW_NAME VALUE for a selected game or add --input FILE for a snapshot.\n",
+            stderr);
+        return;
+    }
+    char align[21], width[21];
+    snprintf(align, sizeof align, "%" PRIu64, h->step);
+    snprintf(width, sizeof width, "%" PRIu64, h->width);
+    char *scan[] = {"yen",
+                    "restart",
+                    "--session",
+                    args[2],
+                    "--type",
+                    (char *)yen_types[h->type].name,
+                    "--value",
+                    args[3],
+                    "--align",
+                    align,
+                    game ? "--game" : "--input",
+                    game ? console->game : args[5],
+                    NULL,
+                    NULL};
+    int n = 12;
+    if (h->big) {
+        scan[n++] = "--endian";
+        scan[n++] = "big";
+    } else if (!yen_types[h->type].size) {
+        scan[n++] = "--width";
+        scan[n++] = width;
+    }
+    execute(n, scan, console);
+}
+
+#define RELATIVE_FILTERS " changed unchanged decreased increased "
+static bool console_line(Console *console, char *line) {
+    char *args[MAX_ARGS + 3] = {"yen"};
+    int count = 1;
+    for (;;) {
+        line += strspn(line, " \t");
+        if (!*line)
+            break;
+        if (count == MAX_ARGS + 1)
+            goto invalid;
+        bool quoted = *line == '"';
+        if (quoted)
+            line++;
+        args[count++] = line;
+        line += strcspn(line, quoted ? "\"" : " \t\"");
+        if (quoted) {
+            if (!*line || (line[1] && line[1] != ' ' && line[1] != '\t'))
+                goto invalid;
+        } else if (*line == '"')
+            goto invalid;
+        if (*line)
+            *line++ = 0;
+    }
+    if (count == 1)
+        return true;
+    if (count == 2 && equal(args[1], "exit"))
+        return false;
+    if (count == 2 && equal(args[1], "help")) {
+        puts("first-scan --session hp --game Game.exe --type 4bytes --value 100\n"
+             "next-scan --value 75 | 75 | changed | unchanged | decreased | increased\n"
+             "For snapshots, supply --input FILE on each search.\n"
+             "matches | status | sessions | use NAME | undo | restart NEW_NAME VALUE\n"
+             "Up/Down: history | Tab: complete | clear | exit");
+        hint(console);
+    } else if (count == 2 && equal(args[1], "status")) {
+        status(console);
+    } else if (count == 2 && equal(args[1], "sessions")) {
+        puts("Saved sessions (* active):");
+        int e = yen_visit_sessions(".", print_session, console);
+        if (e)
+            fprintf(stderr, "%s: %s\n", errors[e], advice[e]);
+    } else if (count == 2 && equal(args[1], "clear")) {
+        if (console->terminal)
+            fputs("\033[2J\033[H", stdout);
+    } else if (equal(args[1], "restart")) {
+        restart(console, count, args);
+    } else if (includes(RELATIVE_FILTERS, args[1]) ||
+               (*args[1] && strchr("0123456789+-.", *args[1]) && strncmp(args[1], "--", 2))) {
+        bool relative = includes(RELATIVE_FILTERS, args[1]);
+        memmove(args + 3, args + 1, (size_t)(count - 1) * sizeof *args);
+        args[1] = "refine";
+        args[2] = relative ? "--op" : "--value";
+        execute(count + 2, args, console);
+    } else if (count == 2 && equal(args[1], "undo")) {
+        int e = undo(console);
+        if (e)
+            fprintf(stderr, "%s: Cannot undo this search.\n", errors[e]);
+    } else
+        execute(count, args, console);
+    return true;
+invalid:
+    fputs("Invalid arguments or double quotes.\n", stderr);
+    return true;
+}
+
+#include "terminal.h"
+
+static int persistent(Console *console) {
 #ifdef _WIN32
     // Text mode treats Ctrl-Z as EOF and can silently truncate a request.
     if (_setmode(_fileno(stdin), _O_BINARY) == -1)
         return IO;
 #endif
-    enum { MAX_LINE = 16384, MAX_ARGS = 96 };
+    if (console) {
+        puts("yen search console | help for examples | exit to quit");
+        Terminal term = {0};
+        console->terminal = terminal_start(&term);
+        if (console->terminal) {
+            int result = terminal_loop(console, &term);
+            int restored = terminal_stop(&term);
+            return result ? result : restored;
+        }
+        console->color = false;
+    }
     char line[MAX_LINE + 1];
     for (;;) {
+        if (console) {
+            prompt(console);
+            if (fflush(stdout))
+                return INCOMPLETE;
+        }
         size_t length = 0;
         bool invalid = false;
         int c;
@@ -1595,6 +1981,13 @@ static int persistent(void) {
         if (length && line[length - 1] == '\r')
             length--;
         line[length] = 0;
+        if (console) {
+            if (invalid || strchr(line, '\r'))
+                fputs("Invalid or oversized line.\n", stderr);
+            else if (!console_line(console, line))
+                return OK;
+            continue;
+        }
         char *args[MAX_ARGS + 2] = {"yen", "--json"};
         int count = 2;
         char *field = line;
@@ -1615,10 +2008,24 @@ static int persistent(void) {
             args[2] = "";
             count = 3;
         }
-        execute(count, args);
+        execute(count, args, NULL);
         if (ferror(stdout))
             return INCOMPLETE;
     }
+}
+
+static int dispatch(int argc, char **argv) {
+    if ((argc == 2 && equal(argv[1], "--interactive")) ||
+        (argc == 3 && ((equal(argv[1], "--interactive") && equal(argv[2], "--no-color")) ||
+                       (equal(argv[2], "--interactive") && equal(argv[1], "--no-color"))))) {
+        Console console = {.color = argc == 2 && !getenv("NO_COLOR")};
+        int e = persistent(&console);
+        clear_undo(&console);
+        return e;
+    }
+    if (argc == 2 && equal(argv[1], "--persistent"))
+        return persistent(NULL);
+    return execute(argc, argv, NULL);
 }
 
 int main(int argc, char **argv) {
@@ -1641,14 +2048,14 @@ int main(int argc, char **argv) {
     }
     int code = ARGS;
     if (i == argc)
-        code = argc == 2 && equal(argv[1], "--persistent") ? persistent() : execute(argc, argv);
+        code = dispatch(argc, argv);
     while (i)
         free(argv[--i]);
     free(argv);
     LocalFree(wide);
     return code;
 #else
-    return argc == 2 && equal(argv[1], "--persistent") ? persistent() : execute(argc, argv);
+    return dispatch(argc, argv);
 #endif
 }
 #endif

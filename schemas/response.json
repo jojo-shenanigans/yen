@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Search aliases resolve to canonical commands and types. Console shortcuts, prompts and interactive commands are outside JSON v1.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version","command","ok"],

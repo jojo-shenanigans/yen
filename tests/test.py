@@ -104,9 +104,115 @@ with tempfile.TemporaryDirectory() as directory:
     caps = run('capabilities')
     assert caps['persistent'] is True
     Path(directory, 'two words.bin').write_bytes(b'\x11\x11')
+    for alias, canonical in [('4bytes', 'i32'), ('float', 'f32'), ('double', 'f64')]:
+        query = '--input initial.bin --value 100 --type '
+        assert run('first-scan ' + query + alias) == run('scan ' + query + canonical)
+    run('first-scan --input initial.bin --value 100 --type 4bytes --session ui')
+    assert run('next-scan --input damaged.bin --session ui --decreased')['total_matches'] == 1
+    run('session delete --session ui')
+    for option in ([], ['--quiet']):
+        result = subprocess.run([*launcher, exe, 'scan', '--input', 'initial.bin', '--type',
+                                 '4bytes', '--value', '100', *option], cwd=directory,
+                                capture_output=True, check=True, timeout=45)
+        if option:
+            assert not result.stdout
+        else:
+            assert b'2 matches (i32)' in result.stdout and b'0x104' in result.stdout
+    script = b'\n'.join([
+        b'first-scan --input initial.bin --type 4bytes --value 100 --session ui --limit 0',
+        b'next-scan --input damaged.bin --decreased --limit 0', b'matches',
+        b'next-scan --input missing.bin --decreased', b'undo', b'undo',
+        b'first-scan --input "two words.bin" --type u8 --value 17 --session second',
+        b'use ui', b'matches', b'write --input initial.bin --type i32 --offset 256 '
+        b'--expect 100 --value 25 --output denied.bin', b'session delete --session ui',
+        b'next-scan --input "damaged.bin', b'matches\x00', b'x' * 16385,
+        b'next-scan --input damaged.bin --value 0', b'undo', b'exit', b''])
+    result = subprocess.run([*launcher, exe, '--interactive'], cwd=directory, input=script,
+                            capture_output=True, check=True, timeout=45)
+    assert b'yen[]> 2 matches (i32), showing 0' in result.stdout
+    assert b'yen[ui | 2 candidates]> 1 match' in result.stdout
+    assert b'yen[ui | 1 candidate | 0x100 = 75]> 1 match' in result.stdout
+    assert b'yen[second | 2 candidates]>' in result.stdout
+    assert b'yen[ui | 2 candidates]> 2 matches' in result.stdout
+    assert b'yen[ui | 0 candidates]> Restored' in result.stdout
+    assert result.stdout.endswith(b'yen[ui | 2 candidates]> ')
+    assert b'1 match (i32)' in result.stdout and b'0 matches' in result.stdout
+    assert result.stdout.count(b'Restored the previous search') == 2
+    assert b'Cannot undo' in result.stderr and result.stderr.count(b'oversized') == 2
+    assert not Path(directory, 'denied.bin').exists()
+    assert run('matches --session ui')['total_matches'] == 2
+    run('session delete --session ui')
+    run('session delete --session second')
+    script = ('scan --input initial.bin --type i32 --value 100 --session original\n'
+              'decreased --input damaged.bin\nstatus\nrestart original 100 --input initial.bin\n'
+              'restart other 100 --input initial.bin\nsessions\nclear\n'
+              '75 --input damaged.bin\nchanged --input damaged.bin\nundo\n'
+              'unchanged --input damaged.bin\nincreased --input initial.bin\nexit\n')
+    result = subprocess.run([*launcher, exe, '--interactive'], cwd=directory, input=script,
+                            text=True, capture_output=True, check=True, timeout=45)
+    assert '1 filtered out, 0 invalidated, 1 remaining' in result.stdout
+    assert 'Previous: 100 | Current: 75' in result.stdout and 'Previous: 75 | Current: 100' in result.stdout
+    assert 'One candidate.' in result.stdout and 'No matches. Try undo' in result.stdout
+    assert 'Session: original | Type: i32' in result.stdout and 'Undo: available' in result.stdout
+    assert '* other' in result.stdout and '  original' in result.stdout
+    assert 'restart NEW_NAME' in result.stderr and '\033' not in result.stdout + result.stderr
+    assert run('matches --session original')['matches'][0]['value'] == '75'
+    assert run('matches --session other')['matches'][0]['value'] == '100'
+    run('session delete --session other')
+    run('session delete --session original')
+    if os.name == 'posix' and not launcher:
+        import pty
+        import select
+        import termios
+        import time
+
+        def terminal(options, keys):
+            master, slave = pty.openpty()
+            previous = termios.tcgetattr(slave)
+            env = dict(os.environ, TERM='xterm')
+            env.pop('NO_COLOR', None)
+            try:
+                with subprocess.Popen([exe, '--interactive', *options], cwd=directory,
+                                      stdin=slave, stdout=slave, stderr=slave, env=env) as child:
+                    output = bytearray()
+                    deadline = time.monotonic() + 10
+                    sent = False
+                    try:
+                        while time.monotonic() < deadline:
+                            if select.select([master], [], [], 0.1)[0]:
+                                output.extend(os.read(master, 8192))
+                                if not sent and b'yen[]> ' in output:
+                                    os.write(master, keys + b'exit\r')
+                                    sent = True
+                            elif child.poll() is not None:
+                                break
+                        assert child.poll() == 0 and sent, output
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                restored = termios.tcgetattr(slave)
+                # macOS sets PENDIN when canonical input resumes.
+                for attrs in (previous, restored):
+                    attrs[3] &= ~getattr(termios, 'PENDIN', 0)
+                assert previous == restored
+                return output
+            finally:
+                os.close(slave)
+                os.close(master)
+
+        output = terminal([], b'first-s\t--inp\tinitial.bin --ty\t4b\t--value 100 --session keys\r'
+                              b'statu\t\r\033[A\rsessions\033[A\033[B\ruse ke\t\r'
+                              b'clear\rdecreased --input damaged.bin\rbad\r')
+        assert output.count(b'Session: keys | Type: i32') == 2 and b'* keys' in output, output
+        assert b'use keys ' in output and b'\033[2J\033[H' in output and b'\033[31m' in output, output
+        assert b'\033[36m' in output and b'\033[32m75' in output, output
+        plain = terminal(['--no-color'], b'use keys\rbad\r')
+        assert b'0x100 = 75' in plain and b'\033[' not in plain, plain
+        run('session delete --session keys')
     requests = [
         b'scan\t--input\ttwo words.bin\t--type\tu8\t--value\t17\t--session\tpipe\r',
         b'version\x00', b'', b'version\t', b'version\t--quiet',
+        b'75', b'decreased', b'clear', b'sessions', b'status', b'restart\tnew\t100',
         b'version\t' + b'--json\t' * 96 + b'--json',
         b'x' * 16385 + b'version', b'--persistent', b'version\x1a',
         b'refine\t--input\ttwo words.bin\t--session\tpipe\t--unchanged',

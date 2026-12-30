@@ -197,6 +197,7 @@ static uint64_t checksum(const State *s, const Checkpoint *cp) {
     return update(update(head, s->set.bits, index_bytes(&s->h)), s->set.values,
                   s->h.count * s->h.width);
 }
+uint64_t yen_state_checksum(const State *s) { return checksum(s, NULL); }
 bool yen_name(const char *name) {
     return *name && strlen(name) <= 48 &&
            !name[strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-")];
@@ -347,7 +348,7 @@ int yen_delete(const char *path, bool checkpoint) {
     }
     return remove(path) ? SESSION : OK;
 }
-static void entry(const char *file, bool *first, bool quiet) {
+static void entry(const char *file, SessionVisitor visit, void *ctx) {
     size_t n = strlen(file);
     if (n <= 8 || n > 56 || strncmp(file, "yen-", 4) || strcmp(file + n - 4, ".yen"))
         return;
@@ -355,12 +356,10 @@ static void entry(const char *file, bool *first, bool quiet) {
     memcpy(name, file + 4, n - 8);
     if (!yen_name(name))
         return;
-    if (!quiet)
-        printf("%s\"%s\"", *first ? "" : ",", name);
-    *first = false;
+    if (visit)
+        visit(ctx, name);
 }
-int yen_list(const char *dir, bool quiet) {
-    bool first = true;
+int yen_visit_sessions(const char *dir, SessionVisitor visit, void *ctx) {
 #ifdef _WIN32
     char pattern[1100];
     snprintf(pattern, sizeof pattern, "%s/*", dir);
@@ -373,23 +372,33 @@ int yen_list(const char *dir, bool quiet) {
     if (!d)
         return failure();
 #endif
-    if (!quiet)
-        printf("\"sessions\":[");
 #ifdef _WIN32
     do {
-        entry(item.cFileName, &first, quiet);
+        entry(item.cFileName, visit, ctx);
     } while (FindNextFileA(h, &item));
     FindClose(h);
 #else
     struct dirent *item;
     while ((item = readdir(d)))
-        entry(item->d_name, &first, quiet);
+        entry(item->d_name, visit, ctx);
     closedir(d);
 #endif
-    if (!quiet)
-        printf("]");
     return OK;
 }
+static void list_session(void *ctx, const char *name) {
+    bool *first = ctx;
+    printf("%s\"%s\"", *first ? "\"sessions\":[" : ",", name);
+    *first = false;
+}
+
+int yen_list(const char *dir, bool quiet) {
+    bool first = true;
+    int e = yen_visit_sessions(dir, quiet ? NULL : list_session, &first);
+    if (!e && !quiet)
+        printf("%s]", first ? "\"sessions\":[" : "");
+    return e;
+}
+
 void yen_doctor(const char *dir, bool omit_path) {
     char cwd[4096];
     const char *tmp = getenv("TEMP");

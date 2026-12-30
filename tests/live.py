@@ -93,10 +93,28 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("baseline --session range", source)["retained"] == 128
     first = check("scan --type i32 --value 100 --limit 0", game)
     assert first["total_matches"] >= 3
+    script = (f"first-scan {' '.join(target)} --session console --type 4bytes --value 176402833\n"
+              "unchanged\nundo\n0\nrestart fresh 176402833\nstatus\n"
+              "use health\nnext-scan --unchanged\nexit\n")
+    console = subprocess.run([*launcher, yen, "--interactive"], input=script, text=True,
+                             cwd=directory, capture_output=True, check=True, timeout=30)
+    prompt = f"yen[console | yen-sandbox.exe | PID {source[3]} | "
+    assert prompt + "0 candidates]> " in console.stdout, console
+    assert console.stdout.endswith(f"yen[health | {first['total_matches']} candidates]> "), console
+    assert "Restored the previous search" in console.stdout, console
+    assert "0 matches (i32)" in console.stdout and "INVALID_ARGUMENT" in console.stderr, console
+    assert check("matches --session console", [])["total_matches"] == 0
+    assert "Session: fresh | Type: i32" in console.stdout and "0 invalidated, 0 remaining" in console.stdout
+    assert check("matches --session fresh", [])["total_matches"] == 1
+    check("session delete --session fresh", [])
+    check("session delete --session console", [])
     check("watch", game, 16)
     check("session checkpoint --slot 1 --event start", ["--session", "health"])
     transient = [*target, "--session", "temporary"]
-    assert check("scan --type i32 --value 176402833", transient)["total_matches"] == 1
+    unique = check("scan --type i32 --value 176402833", transient)
+    assert unique["total_matches"] == 1
+    address = unique["matches"][0]["offset"]
+    assert console.stdout.count(prompt + f"1 candidate | {address} = 176402833]> ") == 3, console
     check("session checkpoint --slot 1", ["--session", "temporary"])
     check("write --expect 100 --value 90", game, 16)
     check("write --expect 100 --value 90 --offset 256", game, 2)
