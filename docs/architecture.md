@@ -23,6 +23,34 @@ The session preserves the latest scan or refinement, including the pre-edit valu
 
 See [command syntax](../skills/yen/references/commands.md). Initial integer equality scans compare the encoded literal directly against the input bytes, rejecting first-byte mismatches before checking the full width. This also works for unaligned fields and either byte order. Integer widths are bits. Signed representation uses two's complement. Byte assembly and memcpy avoid alignment and aliasing assumptions. Signed order uses a biased unsigned key. Deltas cannot wrap across the range. Deltas must fit the queried type. Between is inclusive and requires ordered bounds before applying tolerance to candidate comparisons. Floats use IEEE binary32/64, C locale and absolute tolerance (default zero). Nonfinite values and invalid booleans fail direct reads and are excluded from scans. Write preconditions compare exact bytes including signed zero. Raw bytes compare lexicographically. Patterns compile once to byte and mask arrays. Each stride tests a complete span, so adjacent and overlapping matches survive. There are no internal chunk boundaries.
 
+## Interactive search state
+
+The console keeps the active session name, game executable, resolved PID and
+one previous validated state in memory. Only refinements of the active session
+inherit the game. The normal process identity checks still apply. Switching
+sessions clears the game selection. No executable name is stored on disk.
+A successful refinement transfers ownership of its input state to the console.
+This can retain one additional session (up to 128 MiB of bitmap and 256 MiB of
+values for a dump). The console reloads the current session before undo and
+compares its checksum with the saved refinement result before replacing the file.
+This detects accidental changes only. It provides neither authentication nor a
+lock between checking and replacing. Use a private directory and a single writer.
+Undo restores saved observations, including the restore point. It performs no
+target I/O and cannot confirm that a game or allocation is still live.
+
+The console expands numeric and relative shortcuts into ordinary refinement
+arguments before validation. Restart creates a separate session and checks
+the original PID, process creation time and image fingerprint before scanning.
+Neither operation grants write access to the target. Earlier values are
+matched by location, independent of the displayed page.
+
+On a compatible terminal, the editor keeps up to 32 input lines in memory
+(16,384 bytes each). History may contain private paths or values. It is never
+saved by yen and is released on exit. Clearing the screen does not erase
+history or terminal scrollback. Completion reads session names through the
+same filename validation as `session list`. The editor restores terminal modes
+on normal exit. Redirected streams bypass the editor.
+
 ## Sessions and restoration
 
 Use an existing private directory with a simple ASCII path and names of 1–48 lowercase ASCII letters, digits, underscores or hyphens. Files are yen-NAME.yen. One writer per session. A sibling .tmp is created exclusively, closed and installed by link or move for initial creation and rename or replacement for refinement. A failed update can leave a stale temporary file. Never remove it while a writer might be active. Delete individual valid sessions explicitly. Quarantine a corrupted file manually.

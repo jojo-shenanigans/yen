@@ -302,9 +302,10 @@ static int narrow(HANDLE process, const Query *q, const State *old, Batch *batch
 }
 #endif
 
-int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *next, void *ctx) {
+static int scan_game(const char *name, uint64_t pid, Query *q, const State *old, State *next,
+                     const Identity *expected, void *ctx) {
 #ifdef _WIN32
-    Identity identity = {0};
+    Identity identity = expected ? *expected : (Identity){0};
     if (old)
         identity = old->h.id;
     HANDLE process = NULL;
@@ -342,9 +343,20 @@ int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *
     (void)q;
     (void)old;
     (void)next;
+    (void)expected;
     (void)ctx;
     return UNSUPPORTED;
 #endif
+}
+
+int yen_game(const char *name, uint64_t pid, Query *q, const State *old, State *next, void *ctx) {
+    return scan_game(name, pid, q, old, next, NULL, ctx);
+}
+
+int yen_restart_game(const char *name, const Identity *expected, Query *q, State *next, void *ctx) {
+    if (!expected || !expected->pid || !expected->birth)
+        return STALE;
+    return scan_game(name, expected->pid, q, NULL, next, expected, ctx);
 }
 
 #ifdef _WIN32

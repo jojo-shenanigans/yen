@@ -1,73 +1,73 @@
 [![yen by Jojo’s Shenanigans](docs/banner.png)](https://jojo.dev.br/)
 
-**yen** is a command-line memory editor for offline games. Start with a number you can see on screen. Change it in the game, then search again to find where it lives in memory.
+**yen** is a command-line memory editor for offline, single-player games. Find a number by watching how it changes in the game.
 
-[Commands](skills/yen/references/commands.md) · [CrossOver and Wine](docs/compatibility.md) · [Agent Skill](skills/yen/SKILL.md)
+[Download yen for Windows x64](https://github.com/jojo-shenanigans/yen/releases/latest) · [Wine and CrossOver](docs/compatibility.md) · [Command reference](skills/yen/references/commands.md)
 
-See the [1.x compatibility contract](docs/json.md) before automating edits.
+<details>
+<summary>Verify and install a release</summary>
 
-For repeated calls under Wine, launch `yen.exe --persistent` once. Send one
-tab-separated argument list per line and read one JSON response before sending
-the next request. See the [pipe protocol](docs/json.md).
+Download both ZIPs and the checksum file from the same release into an empty directory. On Linux with GitHub CLI, replace the example version with the one you downloaded.
 
-## Which 100 is your health?
+```sh
+version=1.5.0
+gh attestation verify "yen-$version-checksums.txt" --repo jojo-shenanigans/yen --signer-workflow jojo-shenanigans/yen/.github/workflows/release.yml &&
+  sha256sum -c "yen-$version-checksums.txt"
+```
 
-Your current health and maximum health both start at **100**. Take a hit and only one drops to **75**.
+Continue only if both checks pass. Extract the Windows ZIP and run `./yen.exe doctor --json` on Windows or `wine yen.exe doctor --json` in the game's prefix. The Windows ZIP includes the skill. The standalone skill ZIP still needs the CLI.
 
-Try it without a game. Build `yen` and `yen-sandbox`, add both to your PATH, and run this in an empty directory.
+</details>
+
+## Find your health
+
+Coming from [Cheat Engine or Bit Slicer](skills/yen/references/workflows.md)? Start `yen.exe --interactive` in a private folder. On Wine or CrossOver, use the game's prefix or bottle.
+
+[Back up your save](SECURITY.md) and use only games you have permission to modify. Replace `Game.exe` with your game's executable name.
+
+At **100** health, type this in the console.
+
+```text
+first-scan --game Game.exe --type 4bytes --value 100 --session hp --limit 0
+```
+
+Take a hit. If you have **75** health left, enter the new number. If you only know it went down, enter `decreased` instead.
+
+```text
+75
+```
+
+Repeat until one candidate remains. The prompt shows the last saved value.
+
+```text
+yen[hp | Game.exe | PID 1234 | 1 candidate | 0x1234abcd = 75]>
+```
+
+Use `undo` to recover from a bad filter, `status` for a summary or `help` for more commands. In supported terminals, **↑/↓** recall commands and **Tab** completes them.
+
+Confirm a single match follows another health change before [previewing an edit](skills/yen/references/sources.md) outside the console. **Refining replaces the restore point.** Restarting the game requires a new search.
+
+<details>
+<summary>Try it without a game on Linux or macOS</summary>
+
+Build from source, put both binaries on your PATH and run these commands in an empty private folder.
 
 ```sh
 yen-sandbox
-yen scan --input initial.bin --type i32 --value 100 --session hp --limit 0 --json
-yen refine --input damaged.bin --session hp --decreased --json
+yen scan --input initial.bin --type i32 --value 100 --session hp
+yen refine --input damaged.bin --session hp --decreased
 ```
 
-The sandbox creates five snapshots. The first scan finds two matches. After the hit, only the value at `0x100` dropped to `75`.
+Two values start at 100. Only the one at `0x100` drops to 75. [Try checkpoints and editing a copy](skills/yen/references/workflows.md).
 
-To keep both possibilities, run `yen session checkpoint --session hp --slot 1 --event start --json` before refinement. [Fork the saved search](skills/yen/references/workflows.md) to find the unchanged maximum or resume with `yen session history --session hp --json`.
+</details>
 
-You can also [search for byte patterns, compare snapshots, and edit a copy](skills/yen/references/workflows.md). The original file stays intact.
+## Build from source
 
-## When the displayed balance is calculated
+<details>
+<summary>Build, test and cross-compile</summary>
 
-Before the first purchase, capture a behavioral baseline. Record purchases,
-idle refreshes and an independent gain. Reserve the final action for validation.
-[Check a known relationship or try experimental discovery](skills/yen/references/commands.md).
-A synchronized cache can pass every check. See the [evaluation](docs/performance.md)
-before interpreting a match. Neither command authorizes an edit.
-
-## In a running game
-
-Replace `Game.exe` with the name of your game’s Windows executable. On Wine or CrossOver, run yen in the same prefix or bottle as the game.
-
-```sh
-yen scan --game Game.exe --type i32 --value 100 --session player --limit 0 --json
-# Take damage, then search for the health shown on screen.
-yen refine --game Game.exe --session player --value 75 --json
-```
-
-Before editing, confirm that the last match tracks another change in health. A [live edit](skills/yen/references/sources.md) requires one match and the expected value. You can preview it with `--dry-run` and undo it with `restore` before refining again. **Refining replaces the restore point.**
-
-Use only offline, single-player games you have permission to modify. [Back up your save first.](SECURITY.md)
-
-### Did the value change again?
-
-With one saved candidate, use one read-only call to watch for a difference
-or wait for a specific condition. These examples require a build with the
-commands listed by `doctor`.
-
-```sh
-yen watch --game Game.exe --session player --duration 5000 --json
-yen wait --game Game.exe --session player --decreased --timeout 10000 --json
-```
-
-Read [the observation outcome](docs/json.md) before deciding what happened.
-An authorized live edit can use `--verify-for 2000` to check two seconds of
-samples after immediate verification. The original restore point stays intact.
-
-## Build and run
-
-**Experimental · 0.x.** Build on Linux with CMake 3.20+ and a 64-bit C17 compiler. Python 3.10+ enables the CLI tests.
+Build on Linux with CMake 3.20+ and a 64-bit C17 compiler. Python 3.10+ enables the CLI tests.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -77,8 +77,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Find the binaries in `build/` or `build/Release/`. The sandbox is optional. Native Linux and macOS builds work with files. For live games, use `yen.exe`.
 
-<details>
-<summary>Build yen.exe on Linux with MinGW-w64</summary>
+**Build yen.exe on Linux with MinGW-w64**
 
 ```sh
 cmake -S . -B build-win -DCMAKE_SYSTEM_NAME=Windows \
@@ -88,25 +87,13 @@ cmake --build build-win --parallel
 
 </details>
 
-## Install from a release
-
-Open the [yen v0.3.1 release](https://github.com/jojo-shenanigans/yen/releases/tag/v0.3.1) to download the Windows x64 CLI and standalone skill.
-
-Download both ZIPs and `yen-0.3.1-checksums.txt` into an empty directory. Verify the manifest and both archives before extracting them.
-
-```sh
-gh attestation verify yen-0.3.1-checksums.txt --repo jojo-shenanigans/yen --signer-workflow jojo-shenanigans/yen/.github/workflows/release.yml
-sha256sum -c yen-0.3.1-checksums.txt
-```
-
-- **yen-0.3.1-windows-x64.zip** includes the CLI, docs and skill. Extract it and run `./yen.exe doctor --json` in Windows or `wine yen.exe doctor --json` in the game's prefix. Build from source for the sandbox.
-- **yen-0.3.1-skill.zip** contains the standalone `yen/` folder. Use it in place of `skills/yen` below. The skill needs the CLI.
-
 ## Agents and scripts
 
 Copy [`skills/yen`](skills/yen/SKILL.md) into a trusted project at `.agents/skills/yen` for [Codex](https://developers.openai.com/codex/skills/) or `.claude/skills/yen` for [Claude Code](https://code.claude.com/docs/en/skills).
 
 For builds from this checkout, start with `yen doctor --no-path --json`. Use the matching packaged skill with older binaries. Check the [exit code](skills/yen/references/errors.md) and `ok` before reading the result. [JSON guide](docs/json.md) · [Schema](schemas/response.json)
+
+For repeated calls, see the [persistent pipe protocol](docs/json.md). The [command reference](skills/yen/references/commands.md) covers observation and calculated balances. See [evaluation limits](docs/performance.md).
 
 ## Contributing
 

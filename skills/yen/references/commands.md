@@ -1,5 +1,49 @@
 # Command reference
 
+## Interactive searches
+
+For humans, `yen --interactive` accepts one command per line in the current private
+directory. Use `help` for examples and `exit` to quit. Enclose an entire argument
+in double quotes for spaces. There are no escapes or shell expansions.
+Each line accepts up to 96 arguments and 16,384 bytes before LF.
+
+- `first-scan` and `next-scan` are aliases for `scan` and `refine`.
+  The type aliases `4bytes`, `float` and `double` mean `i32`, `f32` and `f64`.
+  Use `u32` for unsigned four-byte values. Aliases also work outside the console.
+- Name the first scan with `--session NAME`, or resume with `use NAME`.
+  Successful scans and refinements activate their session. Omit `--session` on
+  `refine`, `matches` or `session show` to use it. For a live search, the console remembers
+  the executable and resolved PID for subsequent refinements of that session.
+  The prompt displays the saved selection, for example `yen[hp | Game.exe | PID 1234 | 1 candidate | 0x1234abcd = 75]>`.
+  A single candidate shows its absolute game address or relative file or runtime offset
+  and its last saved value. The count includes all saved candidates regardless of the page limit. It updates after
+  a successful scan, refinement, undo or session selection. The prompt does not poll the game.
+  After switching with `use NAME`, specify `--game` again on the first refinement.
+  Always provide file inputs and explicit runtime ranges.
+- Enter `75` instead of `next-scan --value 75`, or enter `changed`, `unchanged`,
+  `increased` or `decreased`. For snapshots, try `75 --input damaged.bin`.
+  A refinement distinguishes filtered locations from invalidated allocations.
+  For one survivor it compares the previous and current values at that location.
+- `status` summarizes the saved search. `sessions` lists names in the current
+  directory and marks the active session with an asterisk. Switch with `use NAME`.
+- `restart armor 50` starts a fresh exact search named `armor` on the same game
+  instance with the active type and alignment. A new name is required. For a
+  file, use `restart armor 50 --input initial.bin`. It searches the full file.
+  Explicit runtime ranges require a new `first-scan`. After restarting a game,
+  start a new session with `first-scan --game Game.exe` and the new search options.
+- On supported terminals, Up and Down recall up to 32 lines. Tab completes
+  commands, options, types, operators and session names. Ctrl+C cancels the
+  line. `clear` clears the screen while preserving history and session state.
+  Use `yen --interactive --no-color` or set `NO_COLOR` to disable colors.
+  Redirected streams and basic terminals use plain lines without key bindings.
+- `undo` restores the session immediately before the last successful refinement,
+  including its saved values. It never edits the source. Switching sessions,
+  starting a successful new scan or exiting clears undo. Keep one writer per session.
+- Use ordinary commands outside the console for edits, other directories or
+  automation. The console rejects `--json` and `--quiet`.
+
+## Scripts
+
 Use --limit 0 for counts and a small positive limit when a surviving value matters.
 A complete search can have a truncated page. For a named game refinement, subtract
 total_matches and invalidated_candidates from the previous total to count filtered

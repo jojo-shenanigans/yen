@@ -1,5 +1,13 @@
 # JSON v1
 
+Use one-shot `--json` or the `--persistent` protocol for automation.
+The human console (`--interactive`) and text formatting are outside the wire contract.
+On builds supporting aliases, `first-scan` and `next-scan` return canonical
+`scan` and `refine` command names. Type aliases return canonical types.
+Agents should keep using canonical names and explicit sessions.
+The 1.5.0 console shortcuts, hints, history, colors, `restart`, `sessions`, `status`
+and `clear` are interactive only. They add no fields or commands to schema 1.
+
 Use --json and capture stdout separately. Check the process exit code and ok. Parse exactly one UTF-8 document using [the response schema](../schemas/response.json). Values are strings to preserve 64-bit precision. Offsets are lowercase 0x strings relative to the supplied span. Named game results use addressing="absolute" with a numeric pid. matches returns saved observations, not fresh reads. Counts and sizes are bounded JSON integers. Use command names without the session prefix for session subcommands. The result on errors may be absent or empty. Use error.code, message and retryable. Check for an uncertain mutation before recovery. See [exit codes](../skills/yen/references/errors.md). Launcher failure, external termination or a broken pipe can prevent a complete document.
 
 For agent preflight, run `yen doctor --no-path --json` once per trusted launcher,
