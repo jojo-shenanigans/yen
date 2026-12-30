@@ -62,6 +62,23 @@ static int precision(void) {
 #endif
 int main(int argc, char **argv) {
 #ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1], "profile")) {
+        enum { words = 64 * 1024 * 1024 / 4 };
+        volatile uint32_t *data =
+            VirtualAlloc(NULL, words * 4, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!data)
+            return 1;
+        for (size_t i = 0; i < words; i++)
+            data[i] = i % 262144 == 0 ? 314159265 : (i % 64 == 1 ? 172839465 : 0);
+        printf("%" PRIu32 "\n", (uint32_t)GetCurrentProcessId());
+        fflush(stdout);
+        for (int i = 0; i < 3600; i++) {
+            if (GetFileAttributesA("stop.fixture") != INVALID_FILE_ATTRIBUTES)
+                return 0;
+            Sleep(50);
+        }
+        return 1;
+    }
     if (argc == 2 && !strcmp(argv[1], "precision"))
         return precision();
 #endif
