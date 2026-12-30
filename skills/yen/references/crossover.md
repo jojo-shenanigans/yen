@@ -21,7 +21,7 @@ For example, inside an async function after importing `runpy` and `Path`:
 ```python
 workflow = runpy.run_path(str(Path(skill) / "scripts/yen_client.py"))["workflow"]
 argv = [launcher, "--bottle", bottle, exe]
-async with workflow(argv, directory, "1.3.0") as request:
+async with workflow(argv, directory, "1.4.0") as request:
     target = ["--game", game, "--pid", str(pid), "--session", session]
     scan = await request("scan", "--type", "i32", "--value", observed, *target)
     count = scan["result"]["total_matches"]
